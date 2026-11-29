@@ -116,7 +116,7 @@ static constexpr const uint8_t _pin_table_i2c_ex_in[][5] = {
 { board_t::board_M5AtomVoiceS3R,GPIO_NUM_0 ,GPIO_NUM_45 , GPIO_NUM_1 ,GPIO_NUM_2  },
 { board_t::board_M5AtomS3RCam , GPIO_NUM_0 ,GPIO_NUM_45 , GPIO_NUM_1 ,GPIO_NUM_2  },
 { board_t::board_M5PaperS3    , GPIO_NUM_42,GPIO_NUM_41 , GPIO_NUM_1 ,GPIO_NUM_2  },
-{ board_t::board_M5PaperDIY   , GPIO_NUM_42,GPIO_NUM_41 , GPIO_NUM_42,GPIO_NUM_41 },
+{ board_t::board_M5PaperDIY   , GPIO_NUM_42,GPIO_NUM_41 , 255        ,255         }, // No Grove port (SYS_SDA/SCL reach the FPC-I2S only); In_I2C uses port 1, leaving Wire free
 { board_t::board_M5StamPLC   , GPIO_NUM_15,GPIO_NUM_13 , GPIO_NUM_1 ,GPIO_NUM_2  },
 { board_t::board_M5PowerHub   , GPIO_NUM_48,GPIO_NUM_45 , GPIO_NUM_16,GPIO_NUM_15 },
 { board_t::board_M5StampS3Bat , GPIO_NUM_47,GPIO_NUM_48 , 255        ,255         },
@@ -140,8 +140,10 @@ static constexpr const uint8_t _pin_table_i2c_ex_in[][5] = {
 { board_t::board_unknown      , 255        ,255         , 255        ,255         },
 #elif defined (CONFIG_IDF_TARGET_ESP32P4)
 { board_t::board_M5CoreP4X    , GPIO_NUM_9 ,GPIO_NUM_11 , GPIO_NUM_16,GPIO_NUM_18 }, // CoreP4X
+{ board_t::board_M5StamP4XHub , GPIO_NUM_1 ,GPIO_NUM_0  , 255        ,255        }, // StamP4X Hub (Grove13 is the same bus)
 { board_t::board_M5Tab5       , GPIO_NUM_32,GPIO_NUM_31 , GPIO_NUM_54,GPIO_NUM_53 }, // Tab5
 { board_t::board_M5UnitPoEP4  , GPIO_NUM_1 ,GPIO_NUM_0  , GPIO_NUM_54,GPIO_NUM_53 },
+{ board_t::board_M5UnitPoEP4X , GPIO_NUM_1 ,GPIO_NUM_0  , GPIO_NUM_54,GPIO_NUM_53 },
 { board_t::board_unknown      , 255        ,255         , 255        ,255         },
 #elif defined (CONFIG_IDF_TARGET_ESP32C5)
 { board_t::board_M5StampC5    , 255        ,255         , 255        ,255         },
@@ -705,8 +707,6 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
     auto spk_cfg = self->Speaker.config();
     gpio_num_t codec_en_pin = GPIO_NUM_45;
     gpio_num_t spk_en_pin = GPIO_NUM_46;
-    m5gfx::pinMode(codec_en_pin, m5gfx::pin_mode_t::output);
-    m5gfx::pinMode(spk_en_pin, m5gfx::pin_mode_t::output);
     if (spk_cfg.pin_bck == GPIO_NUM_40)
     {
       static constexpr const uint8_t enabled_bulk_data[] = {
@@ -720,16 +720,23 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
         2, 0x37, 0x08,  // 0x37 DAC/ Bypass DAC equalizer - NOT default
         0
       };
+      // Set the level before switching to output: GPIO46 is released after board detection
+      // with its output latch high, so switching first would enable the amplifier briefly.
       if (enabled)
       {
         m5gfx::gpio_hi(codec_en_pin);
         m5gfx::gpio_hi(spk_en_pin);
-        in_i2c_bulk_write(es8311_i2c_addr0, enabled_bulk_data, 100000, 3);
       }
       else
       {
         m5gfx::gpio_lo(codec_en_pin);
         m5gfx::gpio_lo(spk_en_pin);
+      }
+      m5gfx::pinMode(codec_en_pin, m5gfx::pin_mode_t::output);
+      m5gfx::pinMode(spk_en_pin, m5gfx::pin_mode_t::output);
+      if (enabled)
+      {
+        in_i2c_bulk_write(es8311_i2c_addr0, enabled_bulk_data, 100000, 3);
       }
     }
 #endif
@@ -1607,6 +1614,17 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
     if (in_scl == ex_scl && in_sda == ex_sda) {
       in_port = ex_port;
     }
+#if defined (CONFIG_IDF_TARGET_ESP32P4)
+    if (board == board_t::board_M5StamP4XHub)
+    { /// Grove13 is a fan-out of the internal bus, so Ex_I2C shares its port and Wire stays free
+      /// for the other Grove sockets. The pin table keeps Port A unset: matching pins would move
+      /// In_I2C to port 0 above while M5GFX keeps the touch and the backlight on port 1, and Wire
+      /// on those pins would take them from Wire1 and stop the internal bus.
+      ex_port = in_port;
+      ex_scl = in_scl;
+      ex_sda = in_sda;
+    }
+#endif
 #endif
     if ((uint_fast8_t)in_scl < GPIO_NUM_MAX)
     {
@@ -1627,6 +1645,7 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
     switch (board) {
 #if defined (CONFIG_IDF_TARGET_ESP32P4)
     case board_t::board_M5CoreP4X:
+    case board_t::board_M5StamP4XHub:
       {
         auto ioexp = new M5IOE1_Class(0x4F);
         ioexp->begin();
@@ -1691,6 +1710,7 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
         auto ioexp = new M5IOE1_Class;
         ioexp->begin();
         _io_expander[0].reset(ioexp);
+        Buzzer._attachIOE1(*ioexp);
       }
       break;
 #endif
@@ -1728,6 +1748,10 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
     case board_t::board_M5PaperColor:
       led_count = 2;
       break;
+#elif defined (CONFIG_IDF_TARGET_ESP32P4)
+    case board_t::board_M5StamP4XHub:
+      Led.setLedInstance(std::make_shared<m5::LED_M5StamP4XHub_Class>());
+      return;
 #elif defined (CONFIG_IDF_TARGET_ESP32C6)
     case board_t::board_M5NanoC6:
       pin_power = GPIO_NUM_19;  // RGB LED power switch
@@ -1976,7 +2000,7 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
       m5gfx::pinMode(GPIO_NUM_11, m5gfx::pin_mode_t::input);
       m5gfx::pinMode(GPIO_NUM_12, m5gfx::pin_mode_t::input);
       // PA Control Pin Init
-      this->In_I2C.bitOff(m5pm1_i2c_addr, 0x16, 1 << 3, 100000); // Set pin gpio3 as gpio function
+      this->In_I2C.bitOff(m5pm1_i2c_addr, 0x16, 0x03 << 6, 100000); // Set pin gpio3 as gpio function (2 bits per pin, gpio3 = bits 7:6)
       this->In_I2C.bitOn(m5pm1_i2c_addr, 0x10, 1 << 3, 100000);  // Set pin gpio3 mode: output
       this->In_I2C.bitOff(m5pm1_i2c_addr, 0x13, 1 << 3, 100000); // Set gpio3 push-pull mode
       this->In_I2C.bitOff(m5pm1_i2c_addr, 0x11, 1 << 3, 100000); // Set gpio3 output low
@@ -2050,6 +2074,7 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
       break;
 
     case board_t::board_M5UnitPoEP4:
+    case board_t::board_M5UnitPoEP4X:
       m5gfx::pinMode(GPIO_NUM_45, m5gfx::pin_mode_t::input);
       break;
 
@@ -2791,6 +2816,7 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
     {
       Speaker.setCallback(this, spk_enable_cb);
       Speaker.config(spk_cfg);
+      Buzzer._speaker = &Speaker;
     }
   }
 
@@ -2864,7 +2890,7 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
   bool M5Unified::_begin_rtc_imu(const config_t& cfg)
   {
     bool port_a_used = false;
-    if (cfg.external_rtc || cfg.external_imu)
+    if ((cfg.external_rtc || cfg.external_imu) && Ex_I2C.isEnabled())
     {
       M5.Ex_I2C.begin();
     }
@@ -2891,6 +2917,9 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
     }
     if (!M5.Imu.isEnabled() && cfg.external_imu && Ex_I2C.isEnabled())
     {
+      // The external port may have been powered just now (Power.setExtOutput() in _begin()).
+      // IMU drivers do not wait for a sensor that is still booting (LSM6DS3TR-C: 15 ms).
+      m5gfx::delay(15);
       port_a_used = M5.Imu.begin(&M5.Ex_I2C) || port_a_used;
     }
     return port_a_used;
@@ -2898,6 +2927,9 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
 
   void M5Unified::update( void )
   {
+#if defined (CONFIG_IDF_TARGET_ESP32C61)
+    Buzzer.update();
+#endif
     auto ms = m5gfx::millis();
     _updateMsec = ms;
 
@@ -2927,6 +2959,7 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
         tb_y = 960;
         tb_k = 364; // (65536*3/540)
         break;
+      case board_t::board_M5StamP4XHub:
       case board_t::board_M5Tab5:
       case board_t::board_M5Tab5X:
         tb_y = 1280;
@@ -3207,6 +3240,7 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
     switch (_board)
     {
     case board_t::board_M5UnitPoEP4:
+    case board_t::board_M5UnitPoEP4X:
       use_rawstate_bits = 0b00001;
       btn_rawstate_bits = (!m5gfx::gpio_in(GPIO_NUM_45)) & 1;
       break;
@@ -3283,6 +3317,7 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
     case board_t::board_M5PaperS3:
       height = 960;
       break;
+    case board_t::board_M5StamP4XHub:
     case board_t::board_M5Tab5:
     case board_t::board_M5Tab5X:
       height = 1280;

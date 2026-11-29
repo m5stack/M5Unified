@@ -60,6 +60,7 @@ namespace m5
 #include "utility/Button_Class.hpp"
 #include "utility/Power_Class.hpp"
 #include "utility/Speaker_Class.hpp"
+#include "utility/Buzzer_Class.hpp"
 #include "utility/Mic_Class.hpp"
 #include "utility/Touch_Class.hpp"
 #include "utility/Log_Class.hpp"
@@ -81,6 +82,9 @@ namespace m5
 
   class M5Unified
   {
+    // The IO expanders must outlive Buzzer's PWM shutdown.
+    std::unique_ptr<IOExpander_Base> _io_expander[2];
+
   public:
     // Suppress deprecated-member initialization in the implicit constructor;
     // sketch accesses outside this definition still receive warnings.
@@ -158,6 +162,9 @@ namespace m5
       bool external_rtc  = false;
 
       /// Turn off the IRQ bit of the RTC at startup.
+      /// When false, a PCF8563 timer set by M5.Rtc.setTimerIRQ() or M5.Power.timerSleep(seconds)
+      /// before the reboot keeps running (clearIRQ() alone does not stop it);
+      /// stop it with M5.Rtc.setTimerIRQ(0) or M5.Rtc.disableIRQ().
       bool disable_rtc_irq = true;
 
       /// system LED brightness (0=off / 255=max) (※ not RGBcolorLED)
@@ -223,6 +230,7 @@ namespace m5
     RTC_Class Rtc;
     Touch_Class Touch;
     Speaker_Class Speaker;
+    Buzzer_Class Buzzer;
     Mic_Class Mic;
     LED_Class Led;
 
@@ -339,11 +347,12 @@ namespace m5
       if (_board != m5gfx::board_t::board_unknown) { return; }
 
 #if defined ( CONFIG_IDF_TARGET_ESP32S3 )
-      // Power Hold pin for Capsule/Dial/DinMeter.
+      // Power Hold pin for Capsule/Dial/DinMeter/AirQ.
       // Asserted before the board is known (those boards would power off otherwise).
       // Boards where GPIO46 is exposed to the application (camera VSYNC on CoreS3, camera data on
-      // AtomS3R Cam, header pin on StampS3 / AtomS3R Ext) get the pad restored once the board is
-      // known, see below.
+      // AtomS3R Cam, header pin on StampS3 / AtomS3R Ext) and StampS3Mini get the pad restored
+      // once the board is known, and boards using it as the microphone data input or the speaker
+      // amplifier enable get it released as an input, see below.
       // Skipped when the application already ran Display.init(): GPIO46 may then carry the display
       // bus (StopWatch QSPI io2), which this output would overwrite. The hold is applied below,
       // once the pin map is known, only on boards that use GPIO46 as their power hold.
@@ -412,8 +421,9 @@ namespace m5
         m5gfx::pinMode(GPIO_NUM_46, m5gfx::pin_mode_t::output);
       }
       // Restore GPIO46 on boards exposing it to the application, including
-      // candidates and package defaults. Power hold
-      // and display bus pins configured by Display.init() retain their state.
+      // candidates and package defaults, and release it on boards using it as the
+      // microphone input or the speaker amplifier enable. Power hold and display bus pins
+      // configured by Display.init() retain their state.
       switch (gpio46_hold ? board : board_t::board_unknown)
       {
       case board_t::board_M5StackCoreS3:
@@ -423,7 +433,20 @@ namespace m5
       case board_t::board_M5AtomS3RExt:
       case board_t::board_M5StampS3:
       case board_t::board_M5StampS3Bat:
+      case board_t::board_M5StampS3Mini:
         gpio46_backup.restore();
+        break;
+      // GPIO46 is the microphone data input (ES8311 ASDOUT on Cardputer ADV, PDM microphone
+      // data on Cardputer / PaperMono). Release it as an input rather than restoring the saved
+      // state, which may still be the output left by a previous run after a software reset.
+      // The pull-down matches the reset default of GPIO46.
+      // On PaperColor GPIO46 is the speaker amplifier enable (active high, pulled down on the
+      // board); releasing it keeps the amplifier off until the speaker is started.
+      case board_t::board_M5Cardputer:
+      case board_t::board_M5CardputerADV:
+      case board_t::board_M5PaperMono:
+      case board_t::board_M5PaperColor:
+        m5gfx::pinMode(GPIO_NUM_46, m5gfx::pin_mode_t::input_pulldown);
         break;
       default:
         break;
@@ -456,9 +479,11 @@ namespace m5
       _begin(cfg);
 
 
-      // Unit PoEP4 has no built-in LCD; attach its LT8912B Display Out as a board display.
+      // Unit PoEP4 / PoEP4X have no built-in LCD; attach their LT8912B Display Out as a board display.
 #if defined ( __M5GFX_M5UNITPOEP4DISPLAYOUT__ )
-      if (cfg.external_display.unit_poep4_display_out && _board == board_t::board_M5UnitPoEP4 && getDisplayCount() == 0)
+      if (cfg.external_display.unit_poep4_display_out
+       && (_board == board_t::board_M5UnitPoEP4 || _board == board_t::board_M5UnitPoEP4X)
+       && getDisplayCount() == 0)
       {
         auto& display_out_cfg = _select_poep4_display_out_config(cfg);
         // The bridge sits on the internal bus: unless the sketch chose a bus itself, share
@@ -490,17 +515,22 @@ namespace m5
 #if defined ( __M5GFX_M5MODULEDISPLAY__ )
       if (cfg.external_display.module_display) {
 #if defined (CONFIG_IDF_TARGET_ESP32P4)
-        if (_board == board_t::board_M5Tab5 || _board == board_t::board_M5Tab5X)
+        if (_board == board_t::board_M5Tab5 || _board == board_t::board_M5Tab5X
+         || _board == board_t::board_M5CoreP4X)
 #elif defined (CONFIG_IDF_TARGET_ESP32S3)
         if (_board == board_t::board_M5StackCoreS3 || _board == board_t::board_M5StackCoreS3SE
          || _board == board_t::board_M5StackChan)
 #elif !defined (CONFIG_IDF_TARGET) || defined (CONFIG_IDF_TARGET_ESP32)
         if (_board == board_t::board_M5Stack || _board == board_t::board_M5StackCore2 || _board == board_t::board_M5Tough)
+#elif defined (CONFIG_IDF_TARGET_ESP32C61)
+        if (_board == board_t::board_M5CoreMatrix)
 #else
         if (false)
 #endif
         {
-          M5ModuleDisplay dsp(cfg.module_display);
+          auto module_cfg = cfg.module_display;
+          if (module_cfg.board == board_t::board_unknown) { module_cfg.board = _board; }
+          M5ModuleDisplay dsp(module_cfg);
           if (cfg.clear_display ? dsp.init() : dsp.init_without_reset(false)) {
             addDisplay(dsp);
           }
@@ -520,7 +550,8 @@ namespace m5
       const uint_fast8_t ex_i2c_sda = Ex_I2C.getSDA();
       const uint_fast8_t ex_i2c_scl = Ex_I2C.getSCL();
       const int_fast8_t ex_i2c_port = Ex_I2C.getPort();
-      const bool ex_i2c_enabled = (ex_i2c_sda < GPIO_NUM_MAX && ex_i2c_scl < GPIO_NUM_MAX && ex_i2c_port >= 0);
+      const bool ex_i2c_enabled = Ex_I2C.isEnabled();
+      (void)ex_i2c_sda; (void)ex_i2c_scl; (void)ex_i2c_port; // used only with the M5Unit* display headers
 #else
       const bool ex_i2c_enabled = true;
 #endif
@@ -777,7 +808,6 @@ namespace m5
 
      // Instances of all registered displays
     std::vector<M5GFX> _displays;
-    std::unique_ptr<IOExpander_Base> _io_expander[2];
 
     std::uint32_t _updateMsec = 0;
     std::uint16_t _touch_button_height = 0;

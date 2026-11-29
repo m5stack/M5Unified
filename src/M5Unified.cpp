@@ -34,6 +34,7 @@
 #include "utility/PI4IOE5V6408_Class.inl"
 #include "utility/LED_Class.inl"
 #include "utility/led/LED_PMIC_Class.inl"
+#include "utility/led/LED_M5StamP4XHub_Class.inl"
 #include "utility/led/LED_PaperMono_Class.inl"
 #include "utility/led/LED_PowerHub_Class.inl"
 #include "utility/led/LED_Strip_Class.inl"
@@ -42,6 +43,7 @@
 #include "utility/imu/AK8963_Class.inl"
 #include "utility/imu/BMI270_Class.inl"
 #include "utility/imu/BMM150_Class.inl"
+#include "utility/imu/LSM6DS3TRC_Class.inl"
 #include "utility/imu/MPU6886_Class.inl"
 #include "utility/imu/SH200Q_Class.inl"
 #include "utility/RTC_Class.inl"
@@ -59,6 +61,7 @@
 #include "utility/power/IP5306_Class.inl"
 #include "utility/power/M5PM1_Class.inl"
 #include "utility/Speaker_Class.inl"
+#include "utility/Buzzer_Class.inl"
 #include "utility/Mic_Class.inl"
 #include "M5Unified.inl"
 
