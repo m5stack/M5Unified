@@ -10,7 +10,7 @@ jobs:
     if: github.repository == 'm5stack/M5Unified'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: 'recursive'
       - name: Upload component to the component registry
