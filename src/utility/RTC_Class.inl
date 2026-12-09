@@ -88,6 +88,7 @@ namespace m5
         break;
 
       case board_t::board_M5StickS3:
+      case board_t::board_M5PaperColorMax:
       case board_t::board_M5PaperColor:
       case board_t::board_M5ChainCaptain:
         instance.reset(new RX8130_Class(RX8130_Class::DEFAULT_ADDRESS, 400000, i2c));
