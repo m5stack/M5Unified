@@ -87,6 +87,10 @@ namespace m5
     void getConvertParam(imu_convert_param_t* param) const override;
     bool getTempAdc(int16_t* adc) const override;
 
+    // Route standard BMI270 any-motion to active-high INT1. Threshold in
+    // 1/2048 g, duration in 20 ms samples. The accelerometer must be running.
+    bool setMotionInterrupt(bool enabled, uint16_t threshold = 160, uint16_t duration = 5);
+
     std::uint8_t WhoAmI(void);
 /*
     bool getAccelAdc(std::int16_t* ax, std::int16_t* ay, std::int16_t* az) const override;
