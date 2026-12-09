@@ -952,9 +952,10 @@ namespace m5
       // RX8130 nIRQ and the inverted BMI270 INT1 share the falling PMG2 wake input.
       M5pm1.setGPIOMode(M5PM1_Class::gpio2, M5PM1_Class::input);
       M5pm1.setGPIOFunction(M5PM1_Class::gpio2, M5PM1_Class::gpio);
-      M5.In_I2C.bitOff(0x6e, 0x18, 1 << 0, i2c_freq); // PMG0 and PMG2 share a wake channel.
+      // RTC and IMU wake the ESP32 directly on GPIO4 and GPIO8 during sleep.
+      // Disable the shared PMG0/PMG2 wake channel to keep the board off after S1 shutdown.
+      M5.In_I2C.bitOff(0x6e, 0x18, (1 << 0) | (1 << 2), i2c_freq);
       M5.In_I2C.bitOff(0x6e, 0x19, 1 << 2, i2c_freq);
-      M5.In_I2C.bitOn(0x6e, 0x18, 1 << 2, i2c_freq);
       break;
 
     case board_t::board_M5PaperColor:

@@ -77,6 +77,7 @@ or have explicit support in the M5Unified library.  To use these functions, simp
  - M5AirQ
  - M5PaperS3
  - M5PaperColor
+ - M5PaperColorMax
  - M5PaperMono
  - M5PaperDIY
  - M5PowerHub
@@ -131,6 +132,36 @@ or have explicit support in the M5Unified library.  To use these functions, simp
 
 
 ## Notes
+
+### PaperColor Max motion wake
+
+Call this function after `M5.begin()` while the board is still. The BMI270
+uses its active-high INT1 on GPIO8 to wake the ESP32-S3 from deep sleep.
+
+```cpp
+#include <M5Unified.h>
+#include <esp_sleep.h>
+#include <utility/imu/BMI270_Class.hpp>
+
+void sleepUntilMotion()
+{
+  if (M5.getBoard() != m5::board_t::board_M5PaperColorMax ||
+      M5.Imu.getType() != m5::imu_bmi270)
+  {
+    return;
+  }
+
+  auto* bmi = static_cast<m5::BMI270_Class*>(M5.Imu.getImuInstancePtr(0));
+  if (bmi->setMotionInterrupt(true))
+  {
+    if (esp_sleep_enable_ext1_wakeup(1ULL << 8, ESP_EXT1_WAKEUP_ANY_HIGH) == ESP_OK)
+    {
+      esp_deep_sleep_start();
+    }
+    bmi->setMotionInterrupt(false);
+  }
+}
+```
 
 ### Arduino as an ESP-IDF component
 When arduino-esp32 is used as an ESP-IDF component together with this library, the library links
