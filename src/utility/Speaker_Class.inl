@@ -1134,8 +1134,13 @@ label_continue_sample:
     bool res = true;
     if (_cb_set_enabled) { res = _cb_set_enabled(_cb_set_enabled_args, true); }
 
-    res = (ESP_OK == _setup_i2s()) && res;
-    if (res)
+    if (res) { res = (ESP_OK == _setup_i2s()); }
+    if (!res)
+    { // No task to tear down yet, but whatever the enable callback powered
+      // up (e.g. the amplifier) still has to come back down.
+      if (_cb_set_enabled) { _cb_set_enabled(_cb_set_enabled_args, false); }
+    }
+    else
     {
       _task_running.store(true, std::memory_order_release);
 #if defined (SDL_h_)
