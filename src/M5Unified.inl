@@ -729,8 +729,9 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
       }
       else
       {
-        m5gfx::gpio_lo(codec_en_pin);
         m5gfx::gpio_lo(spk_en_pin);
+        // The microphone codec shares this enable line.
+        if (!self->Mic.isRunning()) { m5gfx::gpio_lo(codec_en_pin); }
       }
       m5gfx::pinMode(codec_en_pin, m5gfx::pin_mode_t::output);
       m5gfx::pinMode(spk_en_pin, m5gfx::pin_mode_t::output);
@@ -809,7 +810,11 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
     else
     {
       m5gfx::gpio_lo(GPIO_NUM_21);
-      self->getIOExpander(0).digitalWrite(M5IOE1_Class::gpio5, false);
+      // The microphone shares the codec on this rail.
+      if (!self->Mic.isRunning())
+      {
+        self->getIOExpander(0).digitalWrite(M5IOE1_Class::gpio5, false);
+      }
     }
 #endif
     return true;
