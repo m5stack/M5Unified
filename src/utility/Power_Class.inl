@@ -9,6 +9,8 @@
 #include "m5unified_i2c_addr.hpp"
 #include "M5IOE1_Class.hpp"
 
+#include <cmath>
+
 #if defined (M5UNIFIED_PC_BUILD)
 #include <cassert>
 #endif
@@ -3162,7 +3164,7 @@ namespace m5
     }
 
 #endif
-    if (isfinite(f))
+    if (std::isfinite(f))
     {
       return f * 1000;
     }
@@ -3438,7 +3440,7 @@ namespace m5
 #elif defined (CONFIG_IDF_TARGET_ESP32C6)
     case pmic_t::pmic_aw32001:
       mv = Bq27220.getVoltage_F() * 1000;
-      if (isnan(mv)) {
+      if (std::isnan(mv)) {
         return -1; // Error
       }
       break;
