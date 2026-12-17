@@ -141,6 +141,7 @@ namespace m5
     case board_t::board_M5StopWatch:    // PM1 G2
     case board_t::board_M5StampS3Bat:   // PM1 G2
     case board_t::board_M5ChainCaptain: // IOE1 G3
+    case board_t::board_M5PaperColorMax: // IP2312U D1 via G18
     case board_t::board_M5PaperS3:      // MCU GPIO
     case board_t::board_M5PaperMono:    // IP2315 0xC7 bit7
     case board_t::board_M5PowerHub:     // battery current
@@ -227,6 +228,7 @@ namespace m5
       case board_t::board_M5StopWatch:
       case board_t::board_M5ChainCaptain:
       case board_t::board_M5PaperMono:
+      case board_t::board_M5PaperColorMax:
         return Power_Class::cap_set_charge_enable;
 
       default:
@@ -307,6 +309,7 @@ namespace m5
 
     case board_t::board_M5StickS3:
     case board_t::board_M5PaperColor:
+    case board_t::board_M5PaperColorMax:
       return (pmic == Power_Class::pmic_t::pmic_m5pm1) ? Power_Class::cap_set_ext_output : 0;
 
     case board_t::board_M5ChainCaptain:
@@ -938,6 +941,25 @@ namespace m5
       M5pm1.setGPIOPull(M5PM1_Class::gpio3, M5PM1_Class::pull_up); // CHG_STAT, active low
       break;
     
+    case board_t::board_M5PaperColorMax:
+      _pmic = pmic_t::pmic_m5pm1;
+      _rtcIntPin = GPIO_NUM_4;
+      for (auto pin : {M5PM1_Class::gpio0, M5PM1_Class::gpio1, M5PM1_Class::gpio3, M5PM1_Class::gpio4})
+      {
+        M5pm1.setGPIOFunction(pin, M5PM1_Class::gpio);
+        M5pm1.setGPIOOutput(pin, pin == M5PM1_Class::gpio0 || pin == M5PM1_Class::gpio1);
+        M5pm1.setGPIODrive(pin, M5PM1_Class::push_pull);
+        M5pm1.setGPIOMode(pin, M5PM1_Class::output);
+      }
+      // RX8130 nIRQ and the inverted BMI270 INT1 share the falling PMG2 wake input.
+      M5pm1.setGPIOMode(M5PM1_Class::gpio2, M5PM1_Class::input);
+      M5pm1.setGPIOFunction(M5PM1_Class::gpio2, M5PM1_Class::gpio);
+      // RTC and IMU wake the ESP32 directly on GPIO4 and GPIO8 during sleep.
+      // Disable the shared PMG0/PMG2 wake channel to keep the board off after S1 shutdown.
+      M5.In_I2C.bitOff(0x6e, 0x18, (1 << 0) | (1 << 2), i2c_freq);
+      M5.In_I2C.bitOff(0x6e, 0x19, 1 << 2, i2c_freq);
+      break;
+
     case board_t::board_M5PaperColor:
       _rtcIntPin = GPIO_NUM_7;
       _pmic = pmic_t::pmic_m5pm1;
@@ -1816,6 +1838,10 @@ namespace m5
       result = r;
       break;
     }
+    case board_t::board_M5PaperColorMax:
+      result = M5pm1.setGPIOOutput(M5PM1_Class::gpio3, enable);
+      break;
+
     case board_t::board_M5StampS3Bat:
       // Use G1 Control 5V output
       result = M5pm1.setGPIOOutput(M5PM1_Class::gpio1, enable);
@@ -2015,6 +2041,9 @@ namespace m5
            || M5pm1.getGPIOOutputLatch(M5PM1_Class::gpio3));
       break;
 
+    case board_t::board_M5PaperColorMax:
+      return M5pm1.getGPIOOutputLatch(M5PM1_Class::gpio3);
+
     case board_t::board_M5StampS3Bat:
       return M5pm1.getGPIOOutputLatch(M5PM1_Class::gpio1);
       break;
@@ -2158,6 +2187,9 @@ namespace m5
 
     switch (M5.getBoard())
     {
+    case board_t::board_M5PaperColorMax:
+      M5pm1.setLedEnLevel(brightness != 0);
+      break;
     case board_t::board_M5PaperS3:
       if (led.get() == nullptr)
       {
@@ -4039,6 +4071,9 @@ namespace m5
         if (!papermono_gate_close(saved, false)) { res = charge_state_t::io_error; }
         return res;
       }
+
+      case board_t::board_M5PaperColorMax:
+        return m5gfx::gpio_in(GPIO_NUM_18) ? charge_state_t::not_charging : charge_state_t::charging;
 
       case board_t::board_M5PaperColor:
       { /// The charger status is wired to neither the PM1 nor the MCU, so only

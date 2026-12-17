@@ -91,6 +91,34 @@ namespace m5
     return spec;
   }
 
+  bool BMI270_Class::setMotionInterrupt(bool enabled, uint16_t threshold, uint16_t duration)
+  {
+    if (threshold > 0x7ff || duration > 0x1fff) return false;
+    uint8_t power, page;
+    if (!readRegister(PWR_CONF_ADDR, &power, 1) || !readRegister(FEAT_PAGE_ADDR, &page, 1)
+     || !writeRegister8(PWR_CONF_ADDR, power & ~1u)) return false;
+    vTaskDelay(1);
+    uint8_t feature[16];
+    bool ok = bitOff(INT1_MAP_FEAT_ADDR, 0x40)
+           && writeRegister8(FEAT_PAGE_ADDR, 1)
+           && readRegister(FEATURES_REG_ADDR, feature, sizeof feature);
+    if (ok)
+    {
+      // Standard Bosch feature image, page 1, offset 0x0c: duration/XYZ,
+      // threshold and enable. Preserve the other features on this page.
+      feature[12] = duration;
+      feature[13] = 0xe0 | (duration >> 8);
+      feature[14] = threshold;
+      feature[15] = (feature[15] & 0x78) | (threshold >> 8) | (enabled ? 0x80 : 0);
+      ok = writeRegister(FEATURES_REG_ADDR, feature, sizeof feature);
+      if (enabled && ok)
+        ok = writeRegister8(INT1_IO_CTRL_ADDR, 0x0a) && bitOn(INT1_MAP_FEAT_ADDR, 0x40);
+    }
+    bool restored = writeRegister8(FEAT_PAGE_ADDR, page);
+    restored = writeRegister8(PWR_CONF_ADDR, power) && restored;
+    return ok && restored;
+  }
+
   bool BMI270_Class::auxSetupMode(std::uint8_t i2c_addr)
   {
     writeRegister8(IF_CONF_ADDR, 0x20);  // AUX I2C enable.

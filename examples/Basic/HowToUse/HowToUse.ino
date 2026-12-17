@@ -305,6 +305,7 @@ void setup(void)
   case m5::board_t::board_M5PaperDIY:       name = "PaperDIY";       break;
   case m5::board_t::board_M5PowerHub:       name = "PowerHub";       break;
   case m5::board_t::board_M5PaperColor:     name = "PaperColor";     break;
+  case m5::board_t::board_M5PaperColorMax:  name = "PaperColor Max"; break;
   case m5::board_t::board_M5PaperMono:      name = "PaperMono";      break;
   case m5::board_t::board_M5StopWatch:      name = "StopWatch";      break;
   case m5::board_t::board_M5AirQ:           name = "AirQ";           break;
