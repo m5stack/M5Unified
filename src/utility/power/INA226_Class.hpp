@@ -107,6 +107,10 @@ namespace m5
 
     bool begin(void);
 
+    /// For known INA226-compatible hardware with a different die ID.
+    /// Verify the programmed settings and calibration by reading them back.
+    bool beginCompatible(const config_t& cfg);
+
     void config(const config_t& cfg);
 
     float getBusVoltage(void);
@@ -122,6 +126,7 @@ namespace m5
     bool readShuntCurrent(float* ampere);
 
   private:
+    bool _configure(const config_t& cfg, bool verify);
     std::size_t readRegister16(std::uint8_t addr);
     bool writeRegister16(std::uint8_t addr, std::uint16_t data);
 

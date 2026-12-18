@@ -347,6 +347,11 @@ namespace m5
       if (_board != m5gfx::board_t::board_unknown) { return; }
 
 #if defined ( CONFIG_IDF_TARGET_ESP32S3 )
+#if !defined (M5UNIFIED_PC_BUILD)
+      // Roller72 holds LCD_EN low in deep sleep. Release it before Display.init()
+      // probes the panel, while the board type is still unknown.
+      Power._releaseRoller72SleepHolds();
+#endif
       // Power Hold pin for Capsule/Dial/DinMeter/AirQ.
       // Asserted before the board is known (those boards would power off otherwise).
       // Boards where GPIO46 is exposed to the application (camera VSYNC on CoreS3, camera data on
@@ -434,6 +439,7 @@ namespace m5
       case board_t::board_M5StampS3:
       case board_t::board_M5StampS3Bat:
       case board_t::board_M5StampS3Mini:
+      case board_t::board_M5Roller72:
         gpio46_backup.restore();
         break;
       // GPIO46 is the microphone data input (ES8311 ASDOUT on Cardputer ADV, PDM microphone

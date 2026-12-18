@@ -24,21 +24,44 @@ namespace m5
     return _init;
   }
 
+  bool INA226_Class::beginCompatible(const config_t& cfg)
+  {
+    std::uint8_t buf[2];
+    _init = readRegister(INA226_CONFIG, buf, sizeof(buf)) && _configure(cfg, true);
+    return _init;
+  }
+
   void INA226_Class::config(const config_t& cfg)
+  {
+    _configure(cfg, false);
+  }
+
+  bool INA226_Class::_configure(const config_t& cfg, bool verify)
   {
     uint16_t value = (uint16_t)cfg.sampling_rate << 9
                    | (uint16_t)cfg.bus_conversion_time << 6
                    | (uint16_t)cfg.shunt_conversion_time << 3
                    | (uint16_t)cfg.mode;
 
-    writeRegister16(INA226_CONFIG, value);
+    auto matches = [this](std::uint8_t reg, std::uint16_t expected, std::uint16_t mask) {
+      std::uint8_t buf[2];
+      return readRegister(reg, buf, sizeof(buf)) && (((buf[0] << 8 | buf[1]) & mask) == expected);
+    };
+
+    const bool configured = writeRegister16(INA226_CONFIG, value);
+    // Only bits 11:0 specify averaging, conversion times and operating mode.
+    if (verify && (!configured || !matches(INA226_CONFIG, value, 0x0FFF))) { return false; }
 
     float current_LSB = cfg.max_expected_current / 32768.0f;
     _cur_lsb = current_LSB;
-    uint16_t cal = (uint16_t)(0.00512f / (current_LSB * cfg.shunt_res));
+    // Keep config()'s legacy truncation. Round verified configurations so
+    // Roller72's 250 uA/LSB calibration does not truncate 2047.9998 to 2047.
+    float calibration = 0.00512f / (current_LSB * cfg.shunt_res);
+    uint16_t cal = (uint16_t)(calibration + (verify ? 0.5f : 0.0f));
     _shunt_res = cfg.shunt_res;
 
-    writeRegister16(INA226_CALIBRATION, cal);
+    const bool calibrated = writeRegister16(INA226_CALIBRATION, cal);
+    return !verify || (calibrated && matches(INA226_CALIBRATION, cal, 0xFFFF));
   }
 
   float INA226_Class::getBusVoltage(void)
