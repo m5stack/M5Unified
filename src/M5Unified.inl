@@ -125,6 +125,7 @@ static constexpr const uint8_t _pin_table_i2c_ex_in[][5] = {
 { board_t::board_M5ChainCaptain,GPIO_NUM_2 ,GPIO_NUM_3  , GPIO_NUM_6 ,GPIO_NUM_7  },
 { board_t::board_M5PaperMono  , GPIO_NUM_48,GPIO_NUM_47 , 255        ,255         },
 { board_t::board_M5StopWatch  , GPIO_NUM_48,GPIO_NUM_47 , GPIO_NUM_11,GPIO_NUM_10 },
+{ board_t::board_M5Roller72   , GPIO_NUM_2 ,GPIO_NUM_1  , GPIO_NUM_14,GPIO_NUM_15 },
 { board_t::board_unknown      , GPIO_NUM_39,GPIO_NUM_38 , GPIO_NUM_1 ,GPIO_NUM_2  }, // AtomS3,AtomS3Lite,AtomS3U
 #elif defined (CONFIG_IDF_TARGET_ESP32C3)
 { board_t::board_unknown      , 255        ,255         , GPIO_NUM_0 ,GPIO_NUM_1  },
@@ -2123,6 +2124,13 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
       }
       break;
 
+    case board_t::board_M5Roller72:
+      m5gfx::pinMode(GPIO_NUM_0, m5gfx::pin_mode_t::input);
+      m5gfx::pinMode(GPIO_NUM_3, m5gfx::pin_mode_t::input);        // BMI270 INT1
+      m5gfx::pinMode(GPIO_NUM_5, m5gfx::pin_mode_t::input);
+      m5gfx::pinMode(GPIO_NUM_6, m5gfx::pin_mode_t::input);
+      break;
+
 #elif defined (CONFIG_IDF_TARGET_ESP32P4)
     case board_t::board_M5CoreP4X:
       {
@@ -3259,6 +3267,13 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
       use_rawstate_bits = 0b00011;
       btn_rawstate_bits = ((!m5gfx::gpio_in(GPIO_NUM_2)) & 1)
                         | ((!m5gfx::gpio_in(GPIO_NUM_1)) & 1) << 1;
+      break;
+
+    case board_t::board_M5Roller72:
+      use_rawstate_bits = 0b00111;
+      btn_rawstate_bits = ((!m5gfx::gpio_in(GPIO_NUM_0)) & 1)
+                        | ((!m5gfx::gpio_in(GPIO_NUM_5)) & 1) << 1
+                        | ((!m5gfx::gpio_in(GPIO_NUM_6)) & 1) << 2;
       break;
 
     default:

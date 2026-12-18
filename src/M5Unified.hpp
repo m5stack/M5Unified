@@ -434,6 +434,7 @@ namespace m5
       case board_t::board_M5StampS3:
       case board_t::board_M5StampS3Bat:
       case board_t::board_M5StampS3Mini:
+      case board_t::board_M5Roller72:
         gpio46_backup.restore();
         break;
       // GPIO46 is the microphone data input (ES8311 ASDOUT on Cardputer ADV, PDM microphone
