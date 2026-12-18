@@ -707,9 +707,11 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
     if (!enabled)
     {
       if (speaker) m5gfx::gpio_lo(GPIO_NUM_45);
-      if (speaker ? !self->Mic.isRunning() : !self->Speaker.isRunning())
-      { return pm1.setGPIOOutput(M5PM1_Class::gpio4, false); }
-      return true;
+      static constexpr uint8_t stop_playback[] = { 2, 0x12, 0x02, 0 };
+      static constexpr uint8_t stop_capture[] = {
+        2, 0x0d, 0xfc, 2, 0x0e, 0x6a, 2, 0x00, 0x00, 0
+      };
+      return in_i2c_bulk_write(es8311_i2c_addr0, speaker ? stop_playback : stop_capture, 100000, 3);
     }
     if (!pm1.setGPIOOutput(M5PM1_Class::gpio4, true)) return false;
     self->delay(10);
@@ -2065,7 +2067,10 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
 
     case board_t::board_M5PaperColorMax:
       m5gfx::pinMode(GPIO_NUM_3, m5gfx::pin_mode_t::input);
-      m5gfx::pinMode(GPIO_NUM_4, m5gfx::pin_mode_t::input_pullup); // RX8130 open-drain IRQ
+      rtc_gpio_deinit(GPIO_NUM_4);
+      rtc_gpio_pullup_dis(GPIO_NUM_4);
+      rtc_gpio_pulldown_dis(GPIO_NUM_4);
+      m5gfx::pinMode(GPIO_NUM_4, m5gfx::pin_mode_t::input);        // RX8130 open-drain IRQ, external pull-up
       m5gfx::pinMode(GPIO_NUM_8, m5gfx::pin_mode_t::input);        // BMI270 INT1
       m5gfx::pinMode(GPIO_NUM_9, m5gfx::pin_mode_t::input);
       m5gfx::pinMode(GPIO_NUM_17, m5gfx::pin_mode_t::input_pullup);

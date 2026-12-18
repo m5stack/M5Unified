@@ -100,6 +100,10 @@ namespace m5
     bool getTemp(float *t) const override;
 //*/
   protected:
+    bool _motion_interrupt_saved = false;
+    std::uint8_t _motion_int1_io_ctrl = 0;
+    std::uint8_t _motion_int_map_data = 0;
+
     bool _upload_file(const std::uint8_t *config_data, std::size_t index, std::size_t write_len);
 
     bool auxSetupMode(std::uint8_t i2c_addr);
