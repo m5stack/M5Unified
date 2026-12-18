@@ -141,13 +141,10 @@ namespace m5
     case board_t::board_M5StopWatch:    // PM1 G2
     case board_t::board_M5StampS3Bat:   // PM1 G2
     case board_t::board_M5ChainCaptain: // IOE1 G3
-    case board_t::board_M5PaperColorMax: // IP2312U D1 via G18
+    case board_t::board_M5PaperColorMax: // IP2315 D1 via G18
     case board_t::board_M5PaperS3:      // MCU GPIO
     case board_t::board_M5PaperMono:    // IP2315 0xC7 bit7
     case board_t::board_M5PowerHub:     // battery current
-      /// no disabled: whether the CHG_EN these boards write is actually wired
-      /// to the charger is unconfirmed, and the PaperColor shows it can be
-      /// writable and read back while not being connected at all.
       return charge_state_t::charging | charge_state_t::not_charging;
 
     case board_t::board_M5PaperColor:

@@ -49,6 +49,7 @@ namespace m5
     }
 
     writeRegister8(CMD_REG_ADDR, SOFT_RESET_CMD); // software reset.
+    _motion_interrupt_saved = false;
     // Bosch requires 2 ms after soft reset. Add one tick to cover tick phase.
     vTaskDelay(pdMS_TO_TICKS(2) + 1);
     {
@@ -95,8 +96,14 @@ namespace m5
   {
     if (threshold > 0x7ff || duration > 0x1fff) return false;
     uint8_t power, page;
-    if (!readRegister(PWR_CONF_ADDR, &power, 1) || !readRegister(FEAT_PAGE_ADDR, &page, 1)
-     || !writeRegister8(PWR_CONF_ADDR, power & ~1u)) return false;
+    if (!readRegister(PWR_CONF_ADDR, &power, 1) || !readRegister(FEAT_PAGE_ADDR, &page, 1)) return false;
+    if (enabled && !_motion_interrupt_saved)
+    {
+      if (!readRegister(INT1_IO_CTRL_ADDR, &_motion_int1_io_ctrl, 1)
+       || !readRegister(INT_MAP_DATA_ADDR, &_motion_int_map_data, 1)) return false;
+      _motion_interrupt_saved = true;
+    }
+    if (!writeRegister8(PWR_CONF_ADDR, power & ~1u)) return false;
     vTaskDelay(1);
     uint8_t feature[16];
     bool ok = bitOff(INT1_MAP_FEAT_ADDR, 0x40)
@@ -112,7 +119,15 @@ namespace m5
       feature[15] = (feature[15] & 0x78) | (threshold >> 8) | (enabled ? 0x80 : 0);
       ok = writeRegister(FEATURES_REG_ADDR, feature, sizeof feature);
       if (enabled && ok)
-        ok = writeRegister8(INT1_IO_CTRL_ADDR, 0x0a) && bitOn(INT1_MAP_FEAT_ADDR, 0x40);
+        ok = bitOff(INT_MAP_DATA_ADDR, 0x0f)
+          && writeRegister8(INT1_IO_CTRL_ADDR, 0x0a) && bitOn(INT1_MAP_FEAT_ADDR, 0x40);
+    }
+    if (!enabled && _motion_interrupt_saved)
+    {
+      bool restored = writeRegister8(INT1_IO_CTRL_ADDR, _motion_int1_io_ctrl);
+      restored = writeRegister8(INT_MAP_DATA_ADDR, _motion_int_map_data) && restored;
+      if (restored) _motion_interrupt_saved = false;
+      ok = restored && ok;
     }
     bool restored = writeRegister8(FEAT_PAGE_ADDR, page);
     restored = writeRegister8(PWR_CONF_ADDR, power) && restored;
