@@ -112,11 +112,31 @@ namespace m5
       feature[15] = (feature[15] & 0x78) | (threshold >> 8) | (enabled ? 0x80 : 0);
       ok = writeRegister(FEATURES_REG_ADDR, feature, sizeof feature);
       if (enabled && ok)
-        ok = writeRegister8(INT1_IO_CTRL_ADDR, 0x0a) && bitOn(INT1_MAP_FEAT_ADDR, 0x40);
+      {
+        // INT_MAP_DATA is set to 0xFF by begin(), which also routes data-ready
+        // interrupts to INT1. Keep only the feature interrupt on INT1 so idle
+        // accelerometer samples cannot pull the wake pin active.
+        uint8_t int_map = 0;
+        uint8_t int1_io = 0x08 | (_int_pin_active_high ? 0x02 : 0x00);
+        ok = readRegister(INT_MAP_DATA_ADDR, &int_map, 1)
+          && writeRegister8(INT_MAP_DATA_ADDR, int_map & 0xF0)
+          && writeRegister8(INT1_IO_CTRL_ADDR, int1_io)
+          && bitOn(INT1_MAP_FEAT_ADDR, 0x40);
+      }
     }
     bool restored = writeRegister8(FEAT_PAGE_ADDR, page);
     restored = writeRegister8(PWR_CONF_ADDR, power) && restored;
     return ok && restored;
+  }
+
+  bool BMI270_Class::setINTPinActiveLogic(bool level)
+  {
+    std::uint8_t reg = 0;
+    if (!readRegister(INT1_IO_CTRL_ADDR, &reg, 1)) return false;
+    reg = (reg & ~0x02u) | (level ? 0x02u : 0x00);
+    if (!writeRegister8(INT1_IO_CTRL_ADDR, reg)) return false;
+    _int_pin_active_high = level;
+    return true;
   }
 
   bool BMI270_Class::auxSetupMode(std::uint8_t i2c_addr)

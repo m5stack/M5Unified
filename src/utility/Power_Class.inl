@@ -20,12 +20,18 @@
 #include <esp_log.h>
 #include <esp_sleep.h>
 #include <driver/rtc_io.h>
+#if defined (CONFIG_IDF_TARGET_ESP32S3)
+#include <driver/gpio.h>
+#endif
 #include <sdkconfig.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 
 #include <soc/soc_caps.h>
 #include <soc/gpio_reg.h>
+#if defined (CONFIG_IDF_TARGET_ESP32S3)
+#include <soc/gpio_struct.h>
+#endif
 
 // ESP-IDF v4 defines only the generic SOC_PM_SUPPORT_EXT_WAKEUP; the split into
 // SOC_PM_SUPPORT_EXT0_WAKEUP / SOC_PM_SUPPORT_EXT1_WAKEUP came later.
@@ -150,6 +156,9 @@ namespace m5
       /// writable and read back while not being connected at all.
       return charge_state_t::charging | charge_state_t::not_charging;
 
+    case board_t::board_M5Roller72:     // MCU GPIO
+      return charge_state_t::charging | charge_state_t::not_charging;
+
     case board_t::board_M5PaperColor:
       /// only the negative side is answerable: the charger status reaches
       /// neither the PM1 nor the MCU.
@@ -259,6 +268,7 @@ namespace m5
 #endif
 #if defined (CONFIG_IDF_TARGET_ESP32S3)
     case board_t::board_M5PowerHub:
+    case board_t::board_M5Roller72:
       return Power_Class::cap_set_charge_enable;
 #endif
     default:
@@ -316,6 +326,9 @@ namespace m5
     case board_t::board_M5StampS3Bat:
       return Power_Class::cap_set_ext_output;
 
+    case board_t::board_M5Roller72:
+      return Power_Class::cap_set_ext_output;
+
     case board_t::board_M5PowerHub:
       return Power_Class::cap_set_ext_output | Power_Class::cap_set_ext_port_bus;
 
@@ -344,6 +357,123 @@ namespace m5
 #if defined (CONFIG_IDF_TARGET_ESP32S3)
   static constexpr uint8_t ip2315_i2c_addr = 0x75; // M5PaperMono USB fast-charger
   static constexpr int M5PaperS3_CHG_STAT_PIN = GPIO_NUM_4;
+
+  static inline bool roller72_out_latch(gpio_num_t pin)
+  {
+    if (pin < GPIO_NUM_32) { return (GPIO.out & (1u << pin)) != 0; }
+    return (GPIO.out1.val & (1u << (pin - GPIO_NUM_32))) != 0;
+  }
+
+  struct roller72_ina226_state_t
+  {
+    std::uint8_t addr;
+    bool read_ok;
+    std::uint16_t config;
+  };
+
+  static bool roller72_i2c_read16(std::uint8_t addr, std::uint8_t reg, std::uint16_t* value)
+  {
+    std::uint8_t buf[2] = {};
+    if (!M5.In_I2C.readRegister(addr, reg, buf, sizeof(buf), i2c_freq)) { return false; }
+    *value = (std::uint16_t)((buf[0] << 8) | buf[1]);
+    return true;
+  }
+
+  static bool roller72_i2c_write16(std::uint8_t addr, std::uint8_t reg, std::uint16_t value)
+  {
+    std::uint8_t buf[2] = { (std::uint8_t)(value >> 8), (std::uint8_t)(value & 0xFF) };
+    return M5.In_I2C.writeRegister(addr, reg, buf, sizeof(buf), i2c_freq);
+  }
+
+  static bool roller72_i2c_read8(std::uint8_t addr, std::uint8_t reg, std::uint8_t* value)
+  {
+    return M5.In_I2C.readRegister(addr, reg, value, 1, i2c_freq);
+  }
+
+  static bool roller72_ina226_power_down(roller72_ina226_state_t* st)
+  {
+    st->read_ok = roller72_i2c_read16(st->addr, 0x00, &st->config);
+    if (!st->read_ok) { return false; }
+    const std::uint16_t powered_down = st->config & ~(std::uint16_t)0x0007u;
+    if (!roller72_i2c_write16(st->addr, 0x00, powered_down)) { return false; }
+    std::uint16_t verify = 0;
+    return roller72_i2c_read16(st->addr, 0x00, &verify) && ((verify & 0x0007u) == 0);
+  }
+
+  static void roller72_ina226_restore(const roller72_ina226_state_t& st)
+  {
+    if (!st.read_ok) { return; }
+    if (!roller72_i2c_write16(st.addr, 0x00, st.config))
+    {
+      M5_LOGE("Roller72 deepSleep: INA226 0x%02X state could not be restored.", st.addr);
+    }
+  }
+
+  struct roller72_bmi270_state_t
+  {
+    bool present;
+    std::uint8_t int_map;
+    std::uint8_t int1_io;
+    std::uint8_t pwr_ctrl;
+    std::uint8_t pwr_conf;
+  };
+
+  static bool roller72_bmi270_power_down(roller72_bmi270_state_t* st)
+  {
+    // Only touch a present BMI270; a chip that does not answer is left alone.
+    std::uint8_t chip_id = 0;
+    if (!roller72_i2c_read8(0x68, 0x00, &chip_id) || chip_id != 0x24) { return true; }
+
+    std::uint8_t int_map = 0, int1_io = 0, pwr_ctrl = 0, pwr_conf = 0;
+    if (!roller72_i2c_read8(0x68, 0x58, &int_map)
+     || !roller72_i2c_read8(0x68, 0x53, &int1_io)
+     || !roller72_i2c_read8(0x68, 0x7D, &pwr_ctrl)
+     || !roller72_i2c_read8(0x68, 0x7C, &pwr_conf)) { return false; }
+
+    st->present = true;
+    st->int_map = int_map;
+    st->int1_io = int1_io;
+    st->pwr_ctrl = pwr_ctrl;
+    st->pwr_conf = pwr_conf;
+
+    // Same shutdown sequence as the Roller72 reference: clear INT routing,
+    // disable ACC/GYR, then enable advanced power save.
+    if (!M5.In_I2C.writeRegister8(0x68, 0x58, 0x00, i2c_freq)
+     || !M5.In_I2C.writeRegister8(0x68, 0x53, 0x00, i2c_freq)
+     || !M5.In_I2C.writeRegister8(0x68, 0x7D, 0x00, i2c_freq)
+     || !M5.In_I2C.writeRegister8(0x68, 0x7C, 0x01, i2c_freq)) { return false; }
+    m5gfx::delay(2);
+
+    std::uint8_t verify_ctrl = 0xFF, verify_conf = 0xFF;
+    return roller72_i2c_read8(0x68, 0x7D, &verify_ctrl)
+        && roller72_i2c_read8(0x68, 0x7C, &verify_conf)
+        && verify_ctrl == 0x00 && verify_conf == 0x01;
+  }
+
+  static void roller72_bmi270_restore(const roller72_bmi270_state_t& st)
+  {
+    if (!st.present) { return; }
+    const bool ok = M5.In_I2C.writeRegister8(0x68, 0x7C, st.pwr_conf, i2c_freq)
+                 && M5.In_I2C.writeRegister8(0x68, 0x7D, st.pwr_ctrl, i2c_freq)
+                 && M5.In_I2C.writeRegister8(0x68, 0x53, st.int1_io, i2c_freq)
+                 && M5.In_I2C.writeRegister8(0x68, 0x58, st.int_map, i2c_freq);
+    if (!ok)
+    {
+      M5_LOGE("Roller72 deepSleep: BMI270 state could not be restored.");
+    }
+  }
+
+  static bool roller72_wait_key_released(gpio_num_t pin, std::uint32_t timeout_ms)
+  {
+    std::uint32_t waited = 0;
+    while (!m5gfx::gpio_in(pin))
+    {
+      if (waited >= timeout_ms) { return false; }
+      m5gfx::delay(10);
+      waited += 10;
+    }
+    return true;
+  }
 
   static void init_papermono_ip2315_access(void)
   {
@@ -1054,6 +1184,29 @@ namespace m5
       M5.In_I2C.writeRegister8(powerhub_i2c_addr, 0x05, 1, i2c_freq); // Enabel VAMeter
       break;
     
+    case board_t::board_M5Roller72:
+      {
+        if (esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_UNDEFINED) { gpio_deep_sleep_hold_dis(); }
+        m5gfx::pinMode(GPIO_NUM_16, m5gfx::pin_mode_t::input);
+        m5gfx::gpio_lo(GPIO_NUM_21);
+        m5gfx::pinMode(GPIO_NUM_21, m5gfx::pin_mode_t::output);
+        m5gfx::gpio_hi(GPIO_NUM_47);
+        m5gfx::pinMode(GPIO_NUM_47, m5gfx::pin_mode_t::output);
+        m5gfx::gpio_hi(GPIO_NUM_17);
+        m5gfx::pinMode(GPIO_NUM_17, m5gfx::pin_mode_t::output);
+        INA226_Class::config_t cfg;
+        cfg.sampling_rate = INA226_Class::Sampling::Rate16;
+        cfg.bus_conversion_time = INA226_Class::ConversionTime::US_1100;
+        cfg.shunt_conversion_time = INA226_Class::ConversionTime::US_1100;
+        cfg.mode = INA226_Class::Mode::ShuntAndBus;
+        cfg.shunt_res = 0.01f;
+        // 10 mOhm, 2.5 uV per shunt count: 250 uA/LSB over the full signed range.
+        cfg.max_expected_current = 8.192f;
+        Ina226.beginCompatible(cfg);
+        _wakeupPin = GPIO_NUM_5;
+      }
+      break;
+
     case board_t::board_M5StamPLC:
       _rtcIntPin = GPIO_NUM_14;
       Ina226.begin();
@@ -1847,6 +2000,21 @@ namespace m5
       result = M5pm1.setGPIOOutput(M5PM1_Class::gpio1, enable);
       break;
 
+    case board_t::board_M5Roller72:
+      if (!(port_mask & ext_port_mask_t::ext_PA)) { break; }
+      /// The Grove 5V switch (G21) is supplied from VSYS_5V (G47).
+      if (enable)
+      {
+        m5gfx::gpio_hi(GPIO_NUM_47);
+        m5gfx::gpio_hi(GPIO_NUM_21);
+      }
+      else
+      {
+        m5gfx::gpio_lo(GPIO_NUM_21);
+      }
+      result = true;
+      break;
+
     case board_t::board_M5PowerHub:
       {
         _port_result_t r;
@@ -2019,6 +2187,9 @@ namespace m5
         return M5.In_I2C.readRegister8(aw9523_i2c_addr, port0_reg, i2c_freq) & port0_bitmask;
       }
       break;
+
+    case board_t::board_M5Roller72:
+      return roller72_out_latch(GPIO_NUM_21);
 
     case board_t::board_M5PowerHub:
       uint8_t buf[4];
@@ -2283,11 +2454,132 @@ namespace m5
 #endif
   }
 
+#if defined (CONFIG_IDF_TARGET_ESP32S3)
+  bool Power_Class::_roller72DeepSleep(std::uint64_t timer_us, bool timer_keep, bool keys_wake)
+  {
+#if defined (M5UNIFIED_PC_BUILD)
+    (void)timer_us;
+    (void)timer_keep;
+    (void)keys_wake;
+    return false;
+#else
+    roller72_ina226_state_t ina_bat  = { 0x40, false, 0 };
+    roller72_ina226_state_t ina_motor = { 0x41, false, 0 };
+    roller72_bmi270_state_t bmi = {};
+    bool ext0_armed = false;
+    auto cancel = [&](const char* msg) -> bool {
+      if (ext0_armed) { esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0); }
+      roller72_bmi270_restore(bmi);
+      roller72_ina226_restore(ina_motor);
+      roller72_ina226_restore(ina_bat);
+      M5_LOGE("Roller72 deepSleep: %s not sleeping.", msg);
+      M5.Display.wakeup();
+      return false;
+    };
+
+    const gpio_num_t wake_pin = (gpio_num_t)_wakeupPin;
+    if (keys_wake)
+    {
+      if (_wakeupPin >= GPIO_NUM_MAX || !rtc_gpio_is_valid_gpio(wake_pin))
+      {
+        M5_LOGE("Roller72 deepSleep: GPIO%d cannot be used as a wakeup source. not sleeping.", (int)_wakeupPin);
+        M5.Display.wakeup();
+        return false;
+      }
+      // Avoid an immediate wake caused by the key that triggered the sleep.
+      if (!roller72_wait_key_released(wake_pin, 1500))
+      {
+        M5_LOGE("Roller72 deepSleep: wakeup key GPIO%d is still pressed. not sleeping.", (int)wake_pin);
+        M5.Display.wakeup();
+        return false;
+      }
+    }
+
+    // Put both INA226 monitors into power-down mode, then the BMI270 into its
+    // lowest powered state. Any failure restores everything already changed.
+    if (!roller72_ina226_power_down(&ina_bat))
+    {
+      return cancel("INA226 0x40 power-down failed.");
+    }
+    if (!roller72_ina226_power_down(&ina_motor))
+    {
+      return cancel("INA226 0x41 power-down failed.");
+    }
+    if (!roller72_bmi270_power_down(&bmi))
+    {
+      return cancel("BMI270 low-power preparation failed.");
+    }
+
+    // Finish all cancellable operations before disconnecting display or bus
+    // pins. Rollback can still use the peripherals until this point.
+    if (keys_wake)
+    {
+      if (!m5gfx::gpio_in(wake_pin) || esp_sleep_enable_ext0_wakeup(wake_pin, 0) != ESP_OK)
+      {
+        return cancel("BtnB is pressed or could not be armed.");
+      }
+      ext0_armed = true;
+    }
+    if (!timer_keep)
+    {
+      auto err = timer_us ? esp_sleep_enable_timer_wakeup(timer_us)
+                          : esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_TIMER);
+      if (err != ESP_OK && (timer_us || err != ESP_ERR_INVALID_STATE))
+      {
+        return cancel("ESP timer setup failed.");
+      }
+    }
+
+    // The application must stop the motor control task before sleeping.
+    // Never latch motor power on while the CPU is asleep.
+    auto drive = [](gpio_num_t pin, bool high) {
+      gpio_set_level(pin, high);
+      gpio_config_t cfg = {};
+      cfg.pin_bit_mask = 1ULL << pin;
+      cfg.mode = GPIO_MODE_OUTPUT;
+      gpio_config(&cfg);
+    };
+    drive(GPIO_NUM_33, false); // motor 25 V
+    drive(GPIO_NUM_48, false); // optical switch
+    drive(GPIO_NUM_11, false); // RS485
+    drive(GPIO_NUM_7, true);   // active-low backlight
+    // Avoid backfeeding the unpowered LCD and Grove unit. Leave native USB,
+    // the wake pin and the internal I2C bus under their drivers' control.
+    gpio_config_t released = {};
+    released.pin_bit_mask = (1ULL << 38) | (1ULL << 39) | (1ULL << 40)
+                          | (1ULL << 41) | (1ULL << 42);
+    released.mode = GPIO_MODE_DISABLE;
+    gpio_config(&released);
+    released.pin_bit_mask = (1ULL << 14) | (1ULL << 15);
+    released.mode = GPIO_MODE_INPUT;
+    released.pull_down_en = GPIO_PULLDOWN_ENABLE;
+    gpio_config(&released);
+    drive(GPIO_NUM_45, false); // LCD
+    drive(GPIO_NUM_21, false); // Grove
+    // G17 keeps the caller's charging policy. Only charging still needs VSYS.
+    if (!roller72_out_latch(GPIO_NUM_17)) { drive(GPIO_NUM_47, false); }
+
+    // Deep-sleep-only hold releases on wake, before M5GFX probes the LCD.
+    gpio_deep_sleep_hold_en();
+    esp_deep_sleep_start();
+    return true;
+#endif
+  }
+#endif
+
   bool Power_Class::_powerOff(bool withTimer)
   {
 #if defined(M5UNIFIED_PC_BUILD)
     (void)withTimer;
 #else
+#if defined (CONFIG_IDF_TARGET_ESP32S3)
+    if (M5.getBoard() == board_t::board_M5Roller72)
+    {
+      // Roller72 has no PMIC or power-hold pin: powerOff() is a deep sleep woken
+      // by the G5 key, keeping any TIMER wakeup the caller armed.
+      return _roller72DeepSleep(0, true, true);
+    }
+#endif
 #if defined (CONFIG_IDF_TARGET_ESP32C61)
     // Both powerOff() and timerSleep() reach this path on CoreMatrix.
     Buzzer_Class::SleepGuard buzzer_sleep(M5.Buzzer);
@@ -2619,6 +2911,15 @@ namespace m5
 #if defined (CONFIG_IDF_TARGET_ESP32C3) || defined (CONFIG_IDF_TARGET_ESP32C6) // || defined (CONFIG_IDF_TARGET_ESP32P4)
     ESP_LOGW("Power","deepSleep: deep sleep is not supported on this target.");
 #else
+#if defined (CONFIG_IDF_TARGET_ESP32S3)
+    if (M5.getBoard() == board_t::board_M5Roller72)
+    {
+      // Prepared peripherals/held pins; sleep_no_timer disables the timer, any
+      // other value arms it. touch_wakeup selects the G5 key as the wake source.
+      _roller72DeepSleep(micro_seconds == sleep_no_timer ? 0 : micro_seconds, false, touch_wakeup);
+      return;
+    }
+#endif
 #if defined (CONFIG_IDF_TARGET_ESP32C61)
     Buzzer_Class::SleepGuard buzzer_sleep(M5.Buzzer);
 #endif
@@ -3446,6 +3747,9 @@ namespace m5
 #endif
 
 #if defined (CONFIG_IDF_TARGET_ESP32S3)
+      case board_t::board_M5Roller72:
+        return (int16_t)((Ina226.getBusVoltage() - Ina226.getShuntVoltage()) * 1000.0f);
+
       case board_t::board_M5PowerHub:
         uint8_t buf[2];
         if (M5.In_I2C.readRegister(powerhub_i2c_addr, 0x30, buf, sizeof(buf), i2c_freq)) return (buf[1] << 8) | buf[0];
@@ -3543,6 +3847,14 @@ namespace m5
 #endif
 
 #if defined (CONFIG_IDF_TARGET_ESP32S3)
+      case board_t::board_M5Roller72:
+        {
+          int16_t bat_mv = getBatteryVoltage();
+          if (bat_mv <= 0) { return -1; }
+          mv = bat_mv / 2;
+        }
+        break;
+
       case board_t::board_M5PowerHub:
         mv = getBatteryVoltage() / 2;
         break;
@@ -3638,6 +3950,19 @@ namespace m5
 #endif
 
 #if defined (CONFIG_IDF_TARGET_ESP32S3)
+      case board_t::board_M5Roller72:
+        /// The charger is supplied from VSYS_5V (G47).
+        if (enable)
+        {
+          m5gfx::gpio_hi(GPIO_NUM_47);
+          m5gfx::gpio_hi(GPIO_NUM_17);
+        }
+        else
+        {
+          m5gfx::gpio_lo(GPIO_NUM_17);
+        }
+        return true;
+
       case board_t::board_M5PowerHub:
         return M5.In_I2C.writeRegister8(powerhub_i2c_addr, 0x06, enable, i2c_freq);
 #endif
@@ -3801,6 +4126,15 @@ namespace m5
 #endif
 
 #if defined (CONFIG_IDF_TARGET_ESP32S3)
+    case board_t::board_M5Roller72:
+      {
+        float ampere;
+        if (!Ina226.readShuntCurrent(&ampere)) { return false; }
+        // The Roller72 shunt reads positive during discharge.
+        *mA = (std::int32_t)(-1000.0f * ampere);
+        return true;
+      }
+
     case board_t::board_M5PowerHub:
       {
         uint8_t buf[2];
@@ -3858,6 +4192,7 @@ namespace m5
 #endif
 #if defined (CONFIG_IDF_TARGET_ESP32S3)
       case board_t::board_M5PowerHub:
+      case board_t::board_M5Roller72:
 #endif
 #if defined (CONFIG_IDF_TARGET_ESP32P4) || defined (CONFIG_IDF_TARGET_ESP32S3)
         { /// a failed read is reported as 0mA here; getChargeState() uses the
@@ -4114,6 +4449,12 @@ namespace m5
         /// CHG_STAT is wired to an MCU pin, so there is no failing read here:
         /// this is the only model that never answers io_error.
         return (m5gfx::gpio_in(M5PaperS3_CHG_STAT_PIN) == false)
+             ? charge_state_t::charging : charge_state_t::not_charging;
+
+      case board_t::board_M5Roller72:
+        /// NCHRG is wired to G16 (low = charging); G17 is the charger enable.
+        if (!roller72_out_latch(GPIO_NUM_17)) { return charge_state_t::not_charging; }
+        return (m5gfx::gpio_in(GPIO_NUM_16) == false)
              ? charge_state_t::charging : charge_state_t::not_charging;
 
       case board_t::board_M5PowerHub:
