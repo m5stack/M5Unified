@@ -85,6 +85,7 @@ or have explicit support in the M5Unified library.  To use these functions, simp
  - M5StackChan
  - M5ChainCaptain
  - M5DualKey
+ - M5Roller72
 
 ## Supported devices (ESP32-C3)
  - M5STAMPC3 / C3U
