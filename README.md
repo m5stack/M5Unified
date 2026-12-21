@@ -163,6 +163,46 @@ void sleepUntilMotion()
 }
 ```
 
+### Roller72 motion wake
+
+Call this function after `M5.begin()` while the board is still. The BMI270
+uses its active-low INT1 on GPIO3 to wake the ESP32-S3 from deep sleep.
+
+```cpp
+#include <M5Unified.h>
+#include <esp_sleep.h>
+#include <driver/rtc_io.h>
+#include <utility/imu/BMI270_Class.hpp>
+
+void sleepUntilMotion()
+{
+  if (M5.getBoard() != m5::board_t::board_M5Roller72 ||
+      M5.Imu.getType() != m5::imu_bmi270)
+  {
+    return;
+  }
+
+  auto* bmi = static_cast<m5::BMI270_Class*>(M5.Imu.getImuInstancePtr(0));
+  if (bmi->setINTPinActiveLogic(false) && bmi->setMotionInterrupt(true))
+  {
+    rtc_gpio_init(GPIO_NUM_3);
+    rtc_gpio_set_direction(GPIO_NUM_3, RTC_GPIO_MODE_INPUT_ONLY);
+    rtc_gpio_pullup_en(GPIO_NUM_3);
+    rtc_gpio_pulldown_dis(GPIO_NUM_3);
+    if (esp_sleep_enable_ext0_wakeup(GPIO_NUM_3, 0) == ESP_OK)
+    {
+      esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON);
+      esp_deep_sleep_start();
+    }
+    bmi->setMotionInterrupt(false);
+  }
+}
+```
+
+This example calls `esp_deep_sleep_start()` directly so the BMI270 interrupt
+routing stays armed. Stop the motor and turn off other peripherals before
+sleeping.
+
 ### Arduino as an ESP-IDF component
 When arduino-esp32 is used as an ESP-IDF component together with this library, the library links
 the Arduino component automatically (it looks for a component named `arduino`, `arduino-esp32` or
