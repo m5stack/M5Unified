@@ -49,6 +49,8 @@ namespace m5
     }
 
     writeRegister8(CMD_REG_ADDR, SOFT_RESET_CMD); // software reset.
+    _motion_interrupt_saved = false;
+    _int_pin_active_high = true;
     // Bosch requires 2 ms after soft reset. Add one tick to cover tick phase.
     vTaskDelay(pdMS_TO_TICKS(2) + 1);
     {
@@ -117,11 +119,50 @@ namespace m5
         // interrupts to INT1. Keep only the feature interrupt on INT1 so idle
         // accelerometer samples cannot pull the wake pin active.
         uint8_t int_map = 0;
-        uint8_t int1_io = 0x08 | (_int_pin_active_high ? 0x02 : 0x00);
-        ok = readRegister(INT_MAP_DATA_ADDR, &int_map, 1)
-          && writeRegister8(INT_MAP_DATA_ADDR, int_map & 0xF0)
-          && writeRegister8(INT1_IO_CTRL_ADDR, int1_io)
-          && bitOn(INT1_MAP_FEAT_ADDR, 0x40);
+        uint8_t int1_io = 0;
+        if (!_motion_interrupt_saved)
+        { // Save the pre-interrupt routing once, so disabling can restore it;
+          // a second enable must not overwrite it with its own settings.
+          ok = readRegister(INT1_IO_CTRL_ADDR, &_motion_int1_io_ctrl, 1)
+            && readRegister(INT_MAP_DATA_ADDR, &_motion_int_map_data, 1);
+          if (ok)
+          {
+            _motion_interrupt_saved = true;
+            int1_io = _motion_int1_io_ctrl;
+            int_map = _motion_int_map_data;
+          }
+        }
+        else
+        {
+          ok = readRegister(INT_MAP_DATA_ADDR, &int_map, 1)
+            && readRegister(INT1_IO_CTRL_ADDR, &int1_io, 1);
+        }
+        if (ok)
+        { // Read-modify-write: keep unrelated INT1_IO_CTRL bits (such as
+          // open-drain), set the output-enable bit, and follow the polarity
+          // selected by setINTPinActiveLogic().
+          int1_io = (uint8_t)(((int1_io | 0x08u) & ~0x02u) | (_int_pin_active_high ? 0x02u : 0x00u));
+          ok = writeRegister8(INT_MAP_DATA_ADDR, int_map & 0xF0)
+            && writeRegister8(INT1_IO_CTRL_ADDR, int1_io)
+            && bitOn(INT1_MAP_FEAT_ADDR, 0x40);
+        }
+      }
+      else if (!enabled && ok && _motion_interrupt_saved)
+      { // Restore only the bits enable touched, by read-modify-write, so
+        // changes made since (INT1 polarity, other mappings) are kept.
+        uint8_t int1_io = 0;
+        uint8_t int_map = 0;
+        ok = readRegister(INT1_IO_CTRL_ADDR, &int1_io, 1)
+          && readRegister(INT_MAP_DATA_ADDR, &int_map, 1);
+        if (ok)
+        {
+          int1_io = (uint8_t)((int1_io & ~0x08u) | (_motion_int1_io_ctrl & 0x08u));
+          int1_io = (uint8_t)((int1_io & ~0x02u) | (_int_pin_active_high ? 0x02u : 0x00u));
+          int_map = (uint8_t)((int_map & 0xF0u) | (_motion_int_map_data & 0x0Fu));
+          ok = writeRegister8(INT1_IO_CTRL_ADDR, int1_io)
+            && writeRegister8(INT_MAP_DATA_ADDR, int_map);
+        }
+        if (ok) { _motion_interrupt_saved = false; }
       }
     }
     bool restored = writeRegister8(FEAT_PAGE_ADDR, page);
