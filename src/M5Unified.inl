@@ -3058,11 +3058,15 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
         tb_y = 960;
         tb_k = 364; // (65536*3/540)
         break;
+      case board_t::board_M5CoreP4X:
+        tb_y = 480;
+        tb_k = 409; // (65536*3/480)
+        break;
       case board_t::board_M5StamP4XHub:
       case board_t::board_M5Tab5:
       case board_t::board_M5Tab5X:
         tb_y = 1280;
-        tb_k = 273; // (65536*3/540)
+        tb_k = 273; // (65536*3/720)
         break;
       default:
         break;
@@ -3428,6 +3432,9 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
     case board_t::board_M5Paper:
     case board_t::board_M5PaperS3:
       height = 960;
+      break;
+    case board_t::board_M5CoreP4X:
+      height = 480;
       break;
     case board_t::board_M5StamP4XHub:
     case board_t::board_M5Tab5:
