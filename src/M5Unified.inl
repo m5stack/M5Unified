@@ -3040,6 +3040,7 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
     {
       Touch.update(ms);
 
+      int tb_w = 0;
       int tb_y = 0;
       int tb_k = 0;
       switch (_board)
@@ -3050,21 +3051,25 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
       case board_t::board_M5StackCoreS3SE:
       case board_t::board_M5StackCoreS3:
       case board_t::board_M5StackChan:
+        tb_w = 320;
         tb_y = 240;
         tb_k = 614; // (65536*3/320)
         break;
       case board_t::board_M5Paper:
       case board_t::board_M5PaperS3:
+        tb_w = 540;
         tb_y = 960;
         tb_k = 364; // (65536*3/540)
         break;
       case board_t::board_M5CoreP4X:
+        tb_w = 480;
         tb_y = 480;
         tb_k = 409; // (65536*3/480)
         break;
       case board_t::board_M5StamP4XHub:
       case board_t::board_M5Tab5:
       case board_t::board_M5Tab5X:
+        tb_w = 720;
         tb_y = 1280;
         tb_k = 273; // (65536*3/720)
         break;
@@ -3082,31 +3087,42 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
           while (--i >= 0)
           {
             auto raw = Touch.getTouchPointRaw(i);
-            if (raw.y >= tb_y)
+            if (raw.y >= tb_y && raw.x >= 0 && raw.x < tb_w)
             {
               auto det = Touch.getDetail(i);
               if (det.state & touch_state_t::touch)
               {
-                if (BtnA.isPressed()) { btn_rawstate_bits |= 1 << 0; }
-                if (BtnB.isPressed()) { btn_rawstate_bits |= 1 << 1; }
-                if (BtnC.isPressed()) { btn_rawstate_bits |= 1 << 2; }
-                if (btn_rawstate_bits || !(det.state & touch_state_t::mask_moving))
+                int idx = (raw.x * tb_k) >> 16;
+                if (idx >= 0 && idx < 3)
                 {
-                  btn_rawstate_bits |= 1 << ((raw.x * tb_k) >> 16);
+                  if ((_touch_button_rawstate & (1 << idx)) || !(det.state & touch_state_t::mask_moving))
+                  {
+                    btn_rawstate_bits |= 1 << idx;
+                  }
                 }
               }
             }
           }
+          // Record touch-only button bits before merging keyboard/GPIO inputs.
+          _touch_button_rawstate = btn_rawstate_bits & 0b00111;
       }
+      else
+      {
+          _touch_button_rawstate = 0;
+      }
+    }
+    else
+    {
+      _touch_button_rawstate = 0;
     }
 
 #if defined (M5UNIFIED_PC_BUILD)
     use_rawstate_bits = 0b10111;
-    btn_rawstate_bits = (!m5gfx::gpio_in(39) ? 0b00001 : 0) // LEFT=BtnA
-                      | (!m5gfx::gpio_in(38) ? 0b00010 : 0) // DOWN=BtnB
-                      | (!m5gfx::gpio_in(37) ? 0b00100 : 0) // RIGHT=BtnC
-                      | (!m5gfx::gpio_in(36) ? 0b10000 : 0) // UP=BtnPWR
-                      ;
+    btn_rawstate_bits |= (!m5gfx::gpio_in(39) ? 0b00001 : 0) // LEFT=BtnA
+                       | (!m5gfx::gpio_in(38) ? 0b00010 : 0) // DOWN=BtnB
+                       | (!m5gfx::gpio_in(37) ? 0b00100 : 0) // RIGHT=BtnC
+                       | (!m5gfx::gpio_in(36) ? 0b10000 : 0) // UP=BtnPWR
+                       ;
 #elif !defined (CONFIG_IDF_TARGET) || defined (CONFIG_IDF_TARGET_ESP32)
 
     uint_fast8_t raw_gpio32_39 = ~GPIO.in1.data;

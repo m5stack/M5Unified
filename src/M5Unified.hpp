@@ -817,6 +817,7 @@ namespace m5
 
     std::uint32_t _updateMsec = 0;
     std::uint16_t _touch_button_height = 0;
+    std::uint8_t _touch_button_rawstate = 0;
     m5gfx::board_t _board = m5gfx::board_t::board_unknown;
 
     std::uint8_t _primary_display_index = -1;
