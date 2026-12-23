@@ -305,12 +305,14 @@ void setup(void)
   case m5::board_t::board_M5PaperDIY:       name = "PaperDIY";       break;
   case m5::board_t::board_M5PowerHub:       name = "PowerHub";       break;
   case m5::board_t::board_M5PaperColor:     name = "PaperColor";     break;
+  case m5::board_t::board_M5PaperColorMax:  name = "PaperColor Max"; break;
   case m5::board_t::board_M5PaperMono:      name = "PaperMono";      break;
   case m5::board_t::board_M5StopWatch:      name = "StopWatch";      break;
   case m5::board_t::board_M5AirQ:           name = "AirQ";           break;
   case m5::board_t::board_M5StackChan:      name = "StackChan";      break;
   case m5::board_t::board_M5ChainCaptain:   name = "ChainCaptain";   break;
   case m5::board_t::board_M5DualKey:        name = "DualKey";        break;
+  case m5::board_t::board_M5Roller72:       name = "Roller72";       break;
 #elif defined (CONFIG_IDF_TARGET_ESP32C3)
   case m5::board_t::board_M5StampC3:        name = "StampC3";        break;
   case m5::board_t::board_M5StampC3U:       name = "StampC3U";       break;

@@ -87,6 +87,15 @@ namespace m5
     void getConvertParam(imu_convert_param_t* param) const override;
     bool getTempAdc(int16_t* adc) const override;
 
+    // Route standard BMI270 any-motion to INT1. Threshold in 1/2048 g,
+    // duration in 20 ms samples. The accelerometer must be running.
+    // INT1 defaults to active-high; call setINTPinActiveLogic(false) first
+    // for boards wired for active-low motion wake (e.g. M5Roller72).
+    // Disabling restores the pre-enable INT1 output-enable state and INT1
+    // data-interrupt mapping.
+    bool setMotionInterrupt(bool enabled, uint16_t threshold = 160, uint16_t duration = 5);
+    bool setINTPinActiveLogic(bool level) override;
+
     std::uint8_t WhoAmI(void);
 /*
     bool getAccelAdc(std::int16_t* ax, std::int16_t* ay, std::int16_t* az) const override;
@@ -101,6 +110,10 @@ namespace m5
     bool auxSetupMode(std::uint8_t i2c_addr);
     bool auxWriteRegister8(std::uint8_t reg, std::uint8_t data);
     std::uint8_t auxReadRegister8(std::uint8_t reg);
+    bool _int_pin_active_high = true;
+    bool _motion_interrupt_saved = false;
+    std::uint8_t _motion_int1_io_ctrl = 0;
+    std::uint8_t _motion_int_map_data = 0;
   };
 }
 

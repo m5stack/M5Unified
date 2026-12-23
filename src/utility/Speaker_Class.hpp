@@ -278,6 +278,8 @@ namespace m5
 
     /// Called under the request lock from begin()/end(): it must not call
     /// play*(), stop(), begin() or end() itself (deadlock).
+    /// A failed begin() also calls it with false, even when the call with
+    /// true was what failed, so false must be safe to receive repeatedly.
     void setCallback(void* args, bool(*func)(void*, bool)) { _cb_set_enabled = func; _cb_set_enabled_args = args; }
 
     struct wav_info_t

@@ -121,9 +121,11 @@ static constexpr const uint8_t _pin_table_i2c_ex_in[][5] = {
 { board_t::board_M5PowerHub   , GPIO_NUM_48,GPIO_NUM_45 , GPIO_NUM_16,GPIO_NUM_15 },
 { board_t::board_M5StampS3Bat , GPIO_NUM_47,GPIO_NUM_48 , 255        ,255         },
 { board_t::board_M5PaperColor , GPIO_NUM_2 ,GPIO_NUM_3  , GPIO_NUM_5 ,GPIO_NUM_4  },
+{ board_t::board_M5PaperColorMax, GPIO_NUM_2, GPIO_NUM_1, 255, 255 },
 { board_t::board_M5ChainCaptain,GPIO_NUM_2 ,GPIO_NUM_3  , GPIO_NUM_6 ,GPIO_NUM_7  },
 { board_t::board_M5PaperMono  , GPIO_NUM_48,GPIO_NUM_47 , 255        ,255         },
 { board_t::board_M5StopWatch  , GPIO_NUM_48,GPIO_NUM_47 , GPIO_NUM_11,GPIO_NUM_10 },
+{ board_t::board_M5Roller72   , GPIO_NUM_2 ,GPIO_NUM_1  , GPIO_NUM_14,GPIO_NUM_15 },
 { board_t::board_unknown      , GPIO_NUM_39,GPIO_NUM_38 , GPIO_NUM_1 ,GPIO_NUM_2  }, // AtomS3,AtomS3Lite,AtomS3U
 #elif defined (CONFIG_IDF_TARGET_ESP32C3)
 { board_t::board_unknown      , 255        ,255         , GPIO_NUM_0 ,GPIO_NUM_1  },
@@ -182,6 +184,7 @@ static constexpr const uint8_t _pin_table_port_bc[][5] = {
 { board_t::board_M5UnitC6L     ,GPIO_NUM_4 ,GPIO_NUM_5 , GPIO_NUM_4 ,GPIO_NUM_5  },
 { board_t::board_ArduinoNessoN1,GPIO_NUM_4 ,GPIO_NUM_5 , GPIO_NUM_4 ,GPIO_NUM_5  },
 #elif defined (CONFIG_IDF_TARGET_ESP32C61)
+{ board_t::board_M5CoreMatrix , GPIO_NUM_4 ,GPIO_NUM_6  , GPIO_NUM_7 ,GPIO_NUM_8  },
 #elif defined (CONFIG_IDF_TARGET_ESP32H2)
 #elif defined (CONFIG_IDF_TARGET_ESP32P4)
 { board_t::board_M5Tab5       , GPIO_NUM_17,GPIO_NUM_52, GPIO_NUM_7 ,GPIO_NUM_6  }, // Tab5
@@ -229,6 +232,7 @@ static constexpr const uint8_t _pin_table_sd[][7] = {
 { board_t::board_M5PaperDIY   , GPIO_NUM_39, GPIO_NUM_38, GPIO_NUM_40, 255        , 255       , GPIO_NUM_47 },
 { board_t::board_M5StamPLC   , GPIO_NUM_7,  GPIO_NUM_8,  GPIO_NUM_9,  255        , 255       , GPIO_NUM_10 },
 { board_t::board_M5PaperColor , GPIO_NUM_15, GPIO_NUM_13, GPIO_NUM_14, 255        , 255       , GPIO_NUM_47 },
+{ board_t::board_M5PaperColorMax, GPIO_NUM_7, GPIO_NUM_15, GPIO_NUM_16, 255, 255, 255 },
 { board_t::board_M5PaperMono  , GPIO_NUM_13, GPIO_NUM_12, GPIO_NUM_11, GPIO_NUM_10, GPIO_NUM_9, GPIO_NUM_8  },
 #elif defined (CONFIG_IDF_TARGET_ESP32C3)
 #elif defined (CONFIG_IDF_TARGET_ESP32C6)
@@ -698,6 +702,51 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
     return true;
   }
 
+#if defined(CONFIG_IDF_TARGET_ESP32S3)
+  static bool papercolormax_codec(M5Unified* self, bool speaker, bool enabled)
+  {
+    auto& pm1 = self->Power.M5pm1;
+    if (!enabled)
+    {
+      if (speaker) m5gfx::gpio_lo(GPIO_NUM_45);
+      if (speaker ? !self->Mic.isRunning() : !self->Speaker.isRunning())
+      { return pm1.setGPIOOutput(M5PM1_Class::gpio4, false); }
+      return true;
+    }
+    if (!pm1.setGPIOOutput(M5PM1_Class::gpio4, true)) return false;
+    self->delay(10);
+    // ES8311 in I2S slave mode. Both converters use the board's MCLK on G42.
+    static constexpr uint8_t clocks[] = {
+      2, 0x00, 0x80, 2, 0x01, 0x3f, 2, 0x02, 0x00, 2, 0x0d, 0x01, 0
+    };
+    static constexpr uint8_t playback[] = {
+      2, 0x09, 0x0c, 2, 0x12, 0x00, 2, 0x13, 0x10, 2, 0x32, 0xbf, 2, 0x37, 0x08, 0
+    };
+    static constexpr uint8_t capture[] = {
+      2, 0x0a, 0x0c, 2, 0x0e, 0x02, 2, 0x14, 0x1a, 2, 0x15, 0x40, 2, 0x17, 0xbf, 0
+    };
+    if (!in_i2c_bulk_write(es8311_i2c_addr0, clocks, 100000, 3)
+     || !in_i2c_bulk_write(es8311_i2c_addr0, speaker ? playback : capture, 100000, 3)) return false;
+    if (speaker)
+    { // AW8737A mode 2 (1 W): two rising edges, then hold high.
+      m5gfx::gpio_lo(GPIO_NUM_45);
+      self->delay(2);
+      m5gfx::gpio_hi(GPIO_NUM_45);
+      m5gfx::delayMicroseconds(5);
+      m5gfx::gpio_lo(GPIO_NUM_45);
+      m5gfx::delayMicroseconds(5);
+      m5gfx::gpio_hi(GPIO_NUM_45);
+    }
+    return true;
+  }
+
+  bool M5Unified::_speaker_enabled_cb_papercolormax(void* args, bool enabled)
+  { return papercolormax_codec(static_cast<M5Unified*>(args), true, enabled); }
+
+  bool M5Unified::_microphone_enabled_cb_papercolormax(void* args, bool enabled)
+  { return papercolormax_codec(static_cast<M5Unified*>(args), false, enabled); }
+#endif
+
   bool M5Unified::_speaker_enabled_cb_papercolor(void* args, bool enabled)
   {
     (void)args;
@@ -729,8 +778,9 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
       }
       else
       {
-        m5gfx::gpio_lo(codec_en_pin);
         m5gfx::gpio_lo(spk_en_pin);
+        // The microphone codec shares this enable line.
+        if (!self->Mic.isRunning()) { m5gfx::gpio_lo(codec_en_pin); }
       }
       m5gfx::pinMode(codec_en_pin, m5gfx::pin_mode_t::output);
       m5gfx::pinMode(spk_en_pin, m5gfx::pin_mode_t::output);
@@ -809,7 +859,11 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
     else
     {
       m5gfx::gpio_lo(GPIO_NUM_21);
-      self->getIOExpander(0).digitalWrite(M5IOE1_Class::gpio5, false);
+      // The microphone shares the codec on this rail.
+      if (!self->Mic.isRunning())
+      {
+        self->getIOExpander(0).digitalWrite(M5IOE1_Class::gpio5, false);
+      }
     }
 #endif
     return true;
@@ -2011,6 +2065,17 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
       m5gfx::pinMode(GPIO_NUM_3, m5gfx::pin_mode_t::input);
       break;
 
+    case board_t::board_M5PaperColorMax:
+      m5gfx::pinMode(GPIO_NUM_3, m5gfx::pin_mode_t::input);
+      m5gfx::pinMode(GPIO_NUM_4, m5gfx::pin_mode_t::input_pullup); // RX8130 open-drain IRQ
+      m5gfx::pinMode(GPIO_NUM_8, m5gfx::pin_mode_t::input);        // BMI270 INT1
+      m5gfx::pinMode(GPIO_NUM_9, m5gfx::pin_mode_t::input);
+      m5gfx::pinMode(GPIO_NUM_17, m5gfx::pin_mode_t::input_pullup);
+      m5gfx::pinMode(GPIO_NUM_18, m5gfx::pin_mode_t::input);
+      m5gfx::gpio_lo(GPIO_NUM_45);
+      m5gfx::pinMode(GPIO_NUM_45, m5gfx::pin_mode_t::output);
+      break;
+
     case board_t::board_M5PaperColor:
       m5gfx::pinMode(GPIO_NUM_1, m5gfx::pin_mode_t::input);
       m5gfx::pinMode(GPIO_NUM_9, m5gfx::pin_mode_t::input);
@@ -2058,6 +2123,13 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
         ioe1.digitalWrite(M5IOE1_Class::gpio3, false);
         ioe1.digitalWrite(M5IOE1_Class::gpio10, false);
       }
+      break;
+
+    case board_t::board_M5Roller72:
+      m5gfx::pinMode(GPIO_NUM_0, m5gfx::pin_mode_t::input);
+      m5gfx::pinMode(GPIO_NUM_3, m5gfx::pin_mode_t::input);        // BMI270 INT1
+      m5gfx::pinMode(GPIO_NUM_5, m5gfx::pin_mode_t::input);
+      m5gfx::pinMode(GPIO_NUM_6, m5gfx::pin_mode_t::input);
       break;
 
 #elif defined (CONFIG_IDF_TARGET_ESP32P4)
@@ -2184,6 +2256,20 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
           mic_cfg.pin_data_in = GPIO_NUM_16;
           mic_cfg.i2s_port = I2S_NUM_1;
           mic_enable_cb = _microphone_enabled_cb_sticks3;
+        }
+        break;
+
+      case board_t::board_M5PaperColorMax:
+        if (cfg.internal_mic)
+        {
+          mic_cfg.pin_mck = GPIO_NUM_42;
+          mic_cfg.pin_bck = GPIO_NUM_41;
+          mic_cfg.pin_ws = GPIO_NUM_39;
+          mic_cfg.pin_data_in = GPIO_NUM_40;
+          mic_cfg.input_channel = input_channel_t::input_only_left;
+          mic_cfg.over_sampling = 1;
+          mic_cfg.i2s_port = I2S_NUM_0;
+          mic_enable_cb = _microphone_enabled_cb_papercolormax;
         }
         break;
 
@@ -2544,6 +2630,20 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
           spk_cfg.pin_data_out = GPIO_NUM_42;
           spk_cfg.buzzer = true;
           spk_cfg.magnification = 48;
+        }
+        break;
+
+      case board_t::board_M5PaperColorMax:
+        if (cfg.internal_spk)
+        {
+          spk_cfg.pin_mck = GPIO_NUM_42;
+          spk_cfg.pin_bck = GPIO_NUM_41;
+          spk_cfg.pin_ws = GPIO_NUM_39;
+          spk_cfg.pin_data_out = GPIO_NUM_38;
+          spk_cfg.stereo = true;
+          spk_cfg.magnification = 1;
+          spk_cfg.i2s_port = I2S_NUM_0;
+          spk_enable_cb = _speaker_enabled_cb_papercolormax;
         }
         break;
 
@@ -2941,6 +3041,7 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
     {
       Touch.update(ms);
 
+      int tb_w = 0;
       int tb_y = 0;
       int tb_k = 0;
       switch (_board)
@@ -2951,19 +3052,27 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
       case board_t::board_M5StackCoreS3SE:
       case board_t::board_M5StackCoreS3:
       case board_t::board_M5StackChan:
+        tb_w = 320;
         tb_y = 240;
         tb_k = 614; // (65536*3/320)
         break;
       case board_t::board_M5Paper:
       case board_t::board_M5PaperS3:
+        tb_w = 540;
         tb_y = 960;
         tb_k = 364; // (65536*3/540)
+        break;
+      case board_t::board_M5CoreP4X:
+        tb_w = 480;
+        tb_y = 480;
+        tb_k = 409; // (65536*3/480)
         break;
       case board_t::board_M5StamP4XHub:
       case board_t::board_M5Tab5:
       case board_t::board_M5Tab5X:
+        tb_w = 720;
         tb_y = 1280;
-        tb_k = 273; // (65536*3/540)
+        tb_k = 273; // (65536*3/720)
         break;
       default:
         break;
@@ -2979,31 +3088,42 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
           while (--i >= 0)
           {
             auto raw = Touch.getTouchPointRaw(i);
-            if (raw.y >= tb_y)
+            if (raw.y >= tb_y && raw.x >= 0 && raw.x < tb_w)
             {
               auto det = Touch.getDetail(i);
               if (det.state & touch_state_t::touch)
               {
-                if (BtnA.isPressed()) { btn_rawstate_bits |= 1 << 0; }
-                if (BtnB.isPressed()) { btn_rawstate_bits |= 1 << 1; }
-                if (BtnC.isPressed()) { btn_rawstate_bits |= 1 << 2; }
-                if (btn_rawstate_bits || !(det.state & touch_state_t::mask_moving))
+                int idx = (raw.x * tb_k) >> 16;
+                if (idx >= 0 && idx < 3)
                 {
-                  btn_rawstate_bits |= 1 << ((raw.x * tb_k) >> 16);
+                  if ((_touch_button_rawstate & (1 << idx)) || !(det.state & touch_state_t::mask_moving))
+                  {
+                    btn_rawstate_bits |= 1 << idx;
+                  }
                 }
               }
             }
           }
+          // Record touch-only button bits before merging keyboard/GPIO inputs.
+          _touch_button_rawstate = btn_rawstate_bits & 0b00111;
       }
+      else
+      {
+          _touch_button_rawstate = 0;
+      }
+    }
+    else
+    {
+      _touch_button_rawstate = 0;
     }
 
 #if defined (M5UNIFIED_PC_BUILD)
     use_rawstate_bits = 0b10111;
-    btn_rawstate_bits = (!m5gfx::gpio_in(39) ? 0b00001 : 0) // LEFT=BtnA
-                      | (!m5gfx::gpio_in(38) ? 0b00010 : 0) // DOWN=BtnB
-                      | (!m5gfx::gpio_in(37) ? 0b00100 : 0) // RIGHT=BtnC
-                      | (!m5gfx::gpio_in(36) ? 0b10000 : 0) // UP=BtnPWR
-                      ;
+    btn_rawstate_bits |= (!m5gfx::gpio_in(39) ? 0b00001 : 0) // LEFT=BtnA
+                       | (!m5gfx::gpio_in(38) ? 0b00010 : 0) // DOWN=BtnB
+                       | (!m5gfx::gpio_in(37) ? 0b00100 : 0) // RIGHT=BtnC
+                       | (!m5gfx::gpio_in(36) ? 0b10000 : 0) // UP=BtnPWR
+                       ;
 #elif !defined (CONFIG_IDF_TARGET) || defined (CONFIG_IDF_TARGET_ESP32)
 
     uint_fast8_t raw_gpio32_39 = ~GPIO.in1.data;
@@ -3138,6 +3258,12 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
                         | ((!m5gfx::gpio_in(GPIO_NUM_3)) & 1) << 1;
       break;
 
+    case board_t::board_M5PaperColorMax:
+      use_rawstate_bits = 0b00011;
+      btn_rawstate_bits = (!m5gfx::gpio_in(GPIO_NUM_9))          // BtnA (KEY2)
+                        | ((!m5gfx::gpio_in(GPIO_NUM_3)) << 1); // BtnB (KEY1)
+      break;
+
     case board_t::board_M5PaperColor:
       use_rawstate_bits = 0b00111;
       btn_rawstate_bits = ((!m5gfx::gpio_in(GPIO_NUM_10)) & 1)
@@ -3162,6 +3288,13 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
       use_rawstate_bits = 0b00011;
       btn_rawstate_bits = ((!m5gfx::gpio_in(GPIO_NUM_2)) & 1)
                         | ((!m5gfx::gpio_in(GPIO_NUM_1)) & 1) << 1;
+      break;
+
+    case board_t::board_M5Roller72:
+      use_rawstate_bits = 0b00111;
+      btn_rawstate_bits = ((!m5gfx::gpio_in(GPIO_NUM_0)) & 1)
+                        | ((!m5gfx::gpio_in(GPIO_NUM_5)) & 1) << 1
+                        | ((!m5gfx::gpio_in(GPIO_NUM_6)) & 1) << 2;
       break;
 
     default:
@@ -3316,6 +3449,9 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
     case board_t::board_M5Paper:
     case board_t::board_M5PaperS3:
       height = 960;
+      break;
+    case board_t::board_M5CoreP4X:
+      height = 480;
       break;
     case board_t::board_M5StamP4XHub:
     case board_t::board_M5Tab5:

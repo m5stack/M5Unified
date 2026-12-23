@@ -347,6 +347,11 @@ namespace m5
       if (_board != m5gfx::board_t::board_unknown) { return; }
 
 #if defined ( CONFIG_IDF_TARGET_ESP32S3 )
+#if !defined (M5UNIFIED_PC_BUILD)
+      // Roller72 holds LCD_EN low in deep sleep. Release it before Display.init()
+      // probes the panel, while the board type is still unknown.
+      Power._releaseRoller72SleepHolds();
+#endif
       // Power Hold pin for Capsule/Dial/DinMeter/AirQ.
       // Asserted before the board is known (those boards would power off otherwise).
       // Boards where GPIO46 is exposed to the application (camera VSYNC on CoreS3, camera data on
@@ -434,6 +439,7 @@ namespace m5
       case board_t::board_M5StampS3:
       case board_t::board_M5StampS3Bat:
       case board_t::board_M5StampS3Mini:
+      case board_t::board_M5Roller72:
         gpio46_backup.restore();
         break;
       // GPIO46 is the microphone data input (ES8311 ASDOUT on Cardputer ADV, PDM microphone
@@ -811,6 +817,7 @@ namespace m5
 
     std::uint32_t _updateMsec = 0;
     std::uint16_t _touch_button_height = 0;
+    std::uint8_t _touch_button_rawstate = 0;
     m5gfx::board_t _board = m5gfx::board_t::board_unknown;
 
     std::uint8_t _primary_display_index = -1;
@@ -829,6 +836,7 @@ namespace m5
     static bool _speaker_enabled_cb_cores3(void* args, bool enabled);
     static bool _speaker_enabled_cb_sticks3(void* args, bool enabled);
     static bool _speaker_enabled_cb_papercolor(void* args, bool enabled);
+    static bool _speaker_enabled_cb_papercolormax(void* args, bool enabled);
     static bool _speaker_enabled_cb_stopwatch(void* args, bool enabled);
     static bool _speaker_enabled_cb_chain_captain(void* args, bool enabled);
     static bool _speaker_enabled_cb_tab5(void* args, bool enabled);
@@ -841,6 +849,7 @@ namespace m5
     static bool _microphone_enabled_cb_stickc(void* args, bool enabled);
     static bool _microphone_enabled_cb_sticks3(void* args, bool enabled);
     static bool _microphone_enabled_cb_papercolor(void* args, bool enabled);
+    static bool _microphone_enabled_cb_papercolormax(void* args, bool enabled);
     static bool _microphone_enabled_cb_papermono(void* args, bool enabled);
     static bool _microphone_enabled_cb_stopwatch(void* args, bool enabled);
     static bool _microphone_enabled_cb_chain_captain(void* args, bool enabled);
