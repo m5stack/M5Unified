@@ -11,6 +11,7 @@
 #endif
 
 #include <algorithm>
+#include <cmath>
 
 namespace m5
 {
@@ -48,20 +49,54 @@ namespace m5
       return readRegister(reg, buf, sizeof(buf)) && (((buf[0] << 8 | buf[1]) & mask) == expected);
     };
 
+    if (verify)
+    { // Reject values that cannot produce a usable calibration before
+      // touching any register or member state.
+      if (!std::isfinite(cfg.shunt_res) || cfg.shunt_res <= 0.0f
+       || !std::isfinite(cfg.max_expected_current) || cfg.max_expected_current <= 0.0f)
+      {
+        return false;
+      }
+      const float current_LSB = cfg.max_expected_current / 32768.0f;
+      const float calibration = 0.00512f / (current_LSB * cfg.shunt_res);
+      // The CAL register (05h) is 15 bits wide with D15 reserved, and the
+      // rounded value must stay within 1..0x7FFF. The upper comparison is
+      // done before the cast so an out-of-range float cannot overflow it.
+      if (!std::isfinite(calibration) || calibration < 0.5f || calibration >= 32767.5f)
+      {
+        return false;
+      }
+      // Round verified configurations so Roller72's 250 uA/LSB calibration
+      // does not truncate 2047.9998 to 2047.
+      const uint16_t cal = (uint16_t)(calibration + 0.5f);
+      if (cal < 1 || cal > 0x7FFF) { return false; }
+
+      if (!writeRegister16(INA226_CONFIG, value)) { return false; }
+      // Only bits 11:0 specify averaging, conversion times and operating mode.
+      if (!matches(INA226_CONFIG, value, 0x0FFF)) { return false; }
+      if (!writeRegister16(INA226_CALIBRATION, cal)) { return false; }
+      if (!matches(INA226_CALIBRATION, cal, 0xFFFF)) { return false; }
+
+      // Publish the new coefficients only once every write and read-back
+      // has succeeded, so a failed begin leaves the old state untouched.
+      _cur_lsb = current_LSB;
+      _shunt_res = cfg.shunt_res;
+      return true;
+    }
+
     const bool configured = writeRegister16(INA226_CONFIG, value);
-    // Only bits 11:0 specify averaging, conversion times and operating mode.
-    if (verify && (!configured || !matches(INA226_CONFIG, value, 0x0FFF))) { return false; }
+    (void)configured;
 
     float current_LSB = cfg.max_expected_current / 32768.0f;
     _cur_lsb = current_LSB;
-    // Keep config()'s legacy truncation. Round verified configurations so
-    // Roller72's 250 uA/LSB calibration does not truncate 2047.9998 to 2047.
+    // Keep config()'s legacy truncation.
     float calibration = 0.00512f / (current_LSB * cfg.shunt_res);
-    uint16_t cal = (uint16_t)(calibration + (verify ? 0.5f : 0.0f));
+    uint16_t cal = (uint16_t)(calibration);
     _shunt_res = cfg.shunt_res;
 
     const bool calibrated = writeRegister16(INA226_CALIBRATION, cal);
-    return !verify || (calibrated && matches(INA226_CALIBRATION, cal, 0xFFFF));
+    (void)calibrated;
+    return true;
   }
 
   float INA226_Class::getBusVoltage(void)

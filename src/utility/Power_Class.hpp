@@ -314,8 +314,19 @@ namespace m5
     /// @note Roller72 enters deep sleep. BtnB (GPIO5) wakes the board.
     ///       Stop the motor task before calling powerOff(), timerSleep() or
     ///       deepSleep(). These shut down the motor, optical switch, RS485,
-    ///       LCD and Grove supplies. The charging setting applies during sleep.
-    ///       M5.begin() enables charging by default on the next boot.
+    ///       LCD and Grove supplies. M5.begin() enables charging by default
+    ///       on the next boot.
+    /// @note On Roller72, if charging is enabled and in progress when
+    ///       powerOff() or deepSleep() is called, VSYS_5V (GPIO47) and the
+    ///       charger (GPIO17) are held high so charging continues during
+    ///       sleep; otherwise both are held low to cut battery drain into
+    ///       the VSYS_5V rail (plugging USB in while sleeping will not start
+    ///       charging until the board wakes).
+    /// @note Caution: if USB is unplugged while sleeping after entering
+    ///       sleep in the charging state, the MCU cannot detect it, so the
+    ///       battery keeps slowly draining into the VSYS_5V rail. For
+    ///       storage, unplug USB (or call setBatteryCharge(false)) before
+    ///       powerOff().
     /// @note PowerHub: the STM32 front-end powers the board off asynchronously. If the
     ///       device is still running about 3 s after the request the call returns, but
     ///       may power off later because the request cannot be cancelled.
@@ -386,6 +397,8 @@ namespace m5
     /// ESP32 lightsleep
     /// @param micro_seconds Number of micro seconds to wakeup. 0 = do not sleep. sleep_no_timer = no timer wakeup.
     /// @param touch_wakeup Enable wakeup by the wakeup pin of the device, if it has one.
+    /// @note If EXT0 was used for the wakeup pin, it is disabled on return so
+    ///       a later sleep does not inherit it.
     void lightSleep(std::uint64_t micro_seconds = sleep_no_timer, bool touch_wakeup = true);
 
     /// Get the remaining battery power.
@@ -601,9 +614,10 @@ namespace m5
     static void _releaseRoller72SleepHolds(void);
 #endif
     /// Roller72 deep sleep entry: prepare peripherals and held power enables, arm the wake sources
-    /// (GPIO5 key and/or ESP timer) and enter deep sleep. Returns false without sleeping if the
-    /// preparation failed or was cancelled. timer_keep leaves the TIMER wake source as configured;
-    /// otherwise timer_us == 0 disables it, and any other value arms it.
+    /// (GPIO5 key and/or ESP timer) and enter deep sleep. A failed INA226/BMI270 power-down over
+    /// I2C only logs a warning and sleep proceeds; false is returned without sleeping only when a
+    /// wake source or GPIO hold fails or the entry is cancelled. timer_keep leaves the TIMER wake
+    /// source as configured; otherwise timer_us == 0 disables it, and any other value arms it.
     bool _roller72DeepSleep(std::uint64_t timer_us, bool timer_keep, bool keys_wake);
 #endif
 

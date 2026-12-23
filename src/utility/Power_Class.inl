@@ -368,7 +368,10 @@ namespace m5
   // Only the Roller72 sleep path sets this marker. Do not release application
   // holds on other S3 boards or on wake from an application-managed sleep.
   static constexpr std::uint32_t roller72_sleep_tag = 0x52373200u;
-  RTC_DATA_ATTR static std::uint32_t roller72_sleep_state = 0;
+  // RTC_NOINIT survives non-deep-sleep resets, but its power-on content is
+  // undefined, so the value is only trusted together with its complement.
+  RTC_NOINIT_ATTR static std::uint32_t roller72_sleep_state;
+  RTC_NOINIT_ATTR static std::uint32_t roller72_sleep_state_inv;
   static constexpr gpio_num_t roller72_sleep_pins[] = {
     GPIO_NUM_33, GPIO_NUM_48, GPIO_NUM_11, // motor, optical switch, RS485
     GPIO_NUM_7, GPIO_NUM_21,              // active-low backlight, Grove
@@ -387,6 +390,7 @@ namespace m5
 
   void Power_Class::_releaseRoller72SleepHolds(void)
   {
+    if (roller72_sleep_state_inv != ~roller72_sleep_state) { return; }
     if ((roller72_sleep_state & ~1u) != roller72_sleep_tag) { return; }
     const bool charge = roller72_sleep_state & 1u;
     gpio_deep_sleep_hold_dis();
@@ -397,6 +401,7 @@ namespace m5
       if (gpio_hold_dis(pin) != ESP_OK) { M5_LOGE("Roller72: cannot release GPIO%d", (int)pin); }
     }
     roller72_sleep_state = 0;
+    roller72_sleep_state_inv = 0;
   }
 
   struct roller72_ina226_state_t
@@ -404,6 +409,7 @@ namespace m5
     std::uint8_t addr;
     bool read_ok;
     std::uint16_t config;
+    bool powered_down;
   };
 
   static bool roller72_i2c_read16(std::uint8_t addr, std::uint8_t reg, std::uint16_t* value)
@@ -431,13 +437,16 @@ namespace m5
     if (!st->read_ok) { return false; }
     const std::uint16_t powered_down = st->config & ~(std::uint16_t)0x0007u;
     if (!roller72_i2c_write16(st->addr, 0x00, powered_down)) { return false; }
+    // The write reached the device, so a later cancel must restore it even
+    // if the read-back below fails.
+    st->powered_down = true;
     std::uint16_t verify = 0;
     return roller72_i2c_read16(st->addr, 0x00, &verify) && ((verify & 0x0007u) == 0);
   }
 
   static void roller72_ina226_restore(const roller72_ina226_state_t& st)
   {
-    if (!st.read_ok) { return; }
+    if (!st.powered_down) { return; }
     if (!roller72_i2c_write16(st.addr, 0x00, st.config))
     {
       M5_LOGE("Roller72 deepSleep: INA226 0x%02X state could not be restored.", st.addr);
@@ -488,7 +497,11 @@ namespace m5
   static void roller72_bmi270_restore(const roller72_bmi270_state_t& st)
   {
     if (!st.present) { return; }
-    const bool ok = M5.In_I2C.writeRegister8(0x68, 0x7C, st.pwr_conf, i2c_freq)
+    // Leaving advanced power save (PWR_CONF) needs a short wait before the
+    // following registers accept writes.
+    const bool conf_ok = M5.In_I2C.writeRegister8(0x68, 0x7C, st.pwr_conf, i2c_freq);
+    if (conf_ok) { m5gfx::delay(1); }
+    const bool ok = conf_ok
                  && M5.In_I2C.writeRegister8(0x68, 0x7D, st.pwr_ctrl, i2c_freq)
                  && M5.In_I2C.writeRegister8(0x68, 0x53, st.int1_io, i2c_freq)
                  && M5.In_I2C.writeRegister8(0x68, 0x58, st.int_map, i2c_freq);
@@ -1221,7 +1234,8 @@ namespace m5
     
     case board_t::board_M5Roller72:
       {
-        m5gfx::pinMode(GPIO_NUM_16, m5gfx::pin_mode_t::input);
+        // NCHRG (G16) has no external pull-up on Roller72, so use the internal one.
+        m5gfx::pinMode(GPIO_NUM_16, m5gfx::pin_mode_t::input_pullup);
         m5gfx::gpio_lo(GPIO_NUM_21);
         m5gfx::pinMode(GPIO_NUM_21, m5gfx::pin_mode_t::output);
         m5gfx::gpio_hi(GPIO_NUM_47);
@@ -1237,6 +1251,22 @@ namespace m5
         // 10 mOhm, 2.5 uV per shunt count: 250 uA/LSB over the full signed range.
         cfg.max_expected_current = 8.192f;
         Ina226.beginCompatible(cfg);
+        {
+          // The motor-side INA226 (0x41) is powered down for deep sleep and is
+          // not reconfigured on boot; restore continuous mode if it is down.
+          std::uint16_t motor_config = 0;
+          if (roller72_i2c_read16(0x41, INA226_Class::INA226_CONFIG, &motor_config)
+           && (motor_config & 0x0007u) == 0)
+          {
+            roller72_i2c_write16(0x41, INA226_Class::INA226_CONFIG,
+              (std::uint16_t)((motor_config & ~(std::uint16_t)0x0007u) | 0x0007u));
+          }
+        }
+#if SOC_RTCIO_INPUT_OUTPUT_SUPPORTED
+        // After an EXT0 wakeup GPIO5 is still owned by the RTC IO mux; return
+        // it to the digital function so BtnB reads correctly on the next sleep.
+        rtc_gpio_deinit(GPIO_NUM_5);
+#endif
         _wakeupPin = GPIO_NUM_5;
       }
       break;
@@ -2497,8 +2527,8 @@ namespace m5
     (void)keys_wake;
     return false;
 #else
-    roller72_ina226_state_t ina_bat  = { 0x40, false, 0 };
-    roller72_ina226_state_t ina_motor = { 0x41, false, 0 };
+    roller72_ina226_state_t ina_bat  = { 0x40, false, 0, false };
+    roller72_ina226_state_t ina_motor = { 0x41, false, 0, false };
     roller72_bmi270_state_t bmi = {};
     bool ext0_armed = false;
     auto cancel = [&](const char* msg) -> bool {
@@ -2530,18 +2560,20 @@ namespace m5
     }
 
     // Put both INA226 monitors into power-down mode, then the BMI270 into its
-    // lowest powered state. Any failure restores everything already changed.
+    // lowest powered state. A failed power-down only costs some sleep current,
+    // so it is logged and sleep proceeds; cancelling here could strand the
+    // board awake over a transient I2C error.
     if (!roller72_ina226_power_down(&ina_bat))
     {
-      return cancel("INA226 0x40 power-down failed.");
+      M5_LOGW("Roller72 deepSleep: INA226 0x40 power-down failed. sleeping anyway.");
     }
     if (!roller72_ina226_power_down(&ina_motor))
     {
-      return cancel("INA226 0x41 power-down failed.");
+      M5_LOGW("Roller72 deepSleep: INA226 0x41 power-down failed. sleeping anyway.");
     }
     if (!roller72_bmi270_power_down(&bmi))
     {
-      return cancel("BMI270 low-power preparation failed.");
+      M5_LOGW("Roller72 deepSleep: BMI270 low-power preparation failed. sleeping anyway.");
     }
 
     // Finish all cancellable operations before disconnecting display or bus
@@ -2566,7 +2598,10 @@ namespace m5
 
     // The application must stop the motor control task before sleeping.
     // IDF isolates unheld digital pads even with global deep-sleep hold enabled.
-    const bool charge = roller72_out_latch(GPIO_NUM_17);
+    // Keep VSYS_5V and the charger held on only while charging is enabled
+    // and actually in progress; otherwise cut them so the battery does not
+    // feed the 5V rail for the whole sleep.
+    const bool charge = roller72_out_latch(GPIO_NUM_17) && (getChargeState() == charge_state_t::charging);
     constexpr size_t count = sizeof(roller72_sleep_pins) / sizeof(roller72_sleep_pins[0]);
     m5gfx::gpio::pin_backup_t backup[count];
     for (size_t i = 0; i < count; ++i)
@@ -2604,6 +2639,7 @@ namespace m5
     released.pull_down_en = GPIO_PULLDOWN_ENABLE;
     gpio_config(&released);
     roller72_sleep_state = roller72_sleep_tag | (charge ? 1u : 0u);
+    roller72_sleep_state_inv = ~roller72_sleep_state;
     gpio_deep_sleep_hold_en();
     esp_deep_sleep_start();
     return true;
@@ -3175,6 +3211,18 @@ namespace m5
       M5_LOGW("lightSleep: wakeup pin GPIO%d is still asserted.", (int)wpin);
     }
     esp_light_sleep_start();
+#if M5UNIFIED_PM_SUPPORT_EXT0 && SOC_RTCIO_PIN_COUNT > 0
+    if (pin_wakeup_enabled && !gpio_wakeup_used)
+    { // EXT0 was armed by this call; drop it so a later deepSleep() does not
+      // inherit this light sleep's wake source.
+      esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_EXT0);
+#if SOC_RTCIO_INPUT_OUTPUT_SUPPORTED
+      // Return the pin from the RTC IO mux to the digital function, as with
+      // the wakeup pins released in begin() after a deep-sleep wake.
+      rtc_gpio_deinit((gpio_num_t)wpin);
+#endif
+    }
+#endif
     if (gpio_wakeup_used)
     {
       gpio_wakeup_disable((gpio_num_t)wpin);
@@ -3792,7 +3840,9 @@ namespace m5
 
 #if defined (CONFIG_IDF_TARGET_ESP32S3)
       case board_t::board_M5Roller72:
-        return (int16_t)((Ina226.getBusVoltage() - Ina226.getShuntVoltage()) * 1000.0f);
+        // VBUS is wired directly to the battery side (IN+), so the bus
+        // voltage alone is the battery voltage.
+        return (int16_t)(Ina226.getBusVoltage() * 1000.0f);
 
       case board_t::board_M5PowerHub:
         uint8_t buf[2];
