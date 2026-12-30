@@ -401,8 +401,21 @@ namespace m5
     ///       a later sleep does not inherit it.
     void lightSleep(std::uint64_t micro_seconds = sleep_no_timer, bool touch_wakeup = true);
 
-    /// Get the remaining battery power.
-    /// @return 0-100 level
+    /// Get the estimated remaining battery level.
+    /// @return 0-100 [%], -1 on read error or absent/undetermined battery (on paths that report it),
+    ///         or -2 when the board has no battery by design or battery level is unsupported.
+    /// @note On PC builds (M5UNIFIED_PC_BUILD), this returns 100 unconditionally.
+    ///       AXP2101 returns the raw PMIC fuel-gauge register and IP5306 returns 25% steps.
+    ///       All other battery-equipped boards estimate the level from the instantaneous cell
+    ///       terminal voltage (2S packs are divided by 2) using a piecewise-linear 1S 4.2 V Li-Po
+    ///       curve (3300 mV = 0%, 3500 mV = 10%, 3600 mV = 20%, 4100 mV = 100%) without charge or
+    ///       load compensation. Readings tend to be higher while charging and lower under heavy load,
+    ///       and 100% does not guarantee charge completion (check
+    ///       getChargeState() == charge_state_t::full on models where
+    ///       canReport(charge_state_t::full) is true).
+    ///       On some paths (such as AXP2101, ADC, AXP192, or INA226), a read failure or absent
+    ///       battery may return 0 instead of -1; do not use getBatteryLevel() to detect battery
+    ///       presence.
     std::int32_t getBatteryLevel(void);
 
     /// set battery charge enable.
