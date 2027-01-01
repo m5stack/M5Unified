@@ -316,6 +316,10 @@ namespace m5
   esp_err_t Mic_Class::_setup_i2s(void)
   {
     if (_cfg.pin_data_in  < 0) { return ESP_FAIL; }
+#if defined (M5UNIFIED_I2S_ADC_DAC)
+    // ADC is only available on I2S port 0.
+    if (_cfg.use_adc && _cfg.i2s_port != I2S_NUM_0) { return ESP_FAIL; }
+#endif
 #if __has_include(<driver/i2s_std.h>)
 
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(_cfg.i2s_port, I2S_ROLE_MASTER);
@@ -455,6 +459,8 @@ if (_cfg.pin_bck < 0 || _cfg.pin_ws < 0) {
     {
       err = i2s_set_pin(_cfg.i2s_port, &pin_config);
     }
+
+    if (err != ESP_OK) { _mic_i2s_driver_uninstall(_cfg.i2s_port); }
 
     return err;
 #endif

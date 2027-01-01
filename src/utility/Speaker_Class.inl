@@ -333,6 +333,8 @@ namespace m5
       err = i2s_set_pin(_cfg.i2s_port, &pin_config);
     }
 
+    if (err != ESP_OK) { _spk_i2s_driver_uninstall(_cfg.i2s_port); }
+
     return err;
 #endif
   }
