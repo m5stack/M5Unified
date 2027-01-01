@@ -69,7 +69,7 @@ namespace m5
     bool begin(void);
 
     /// Get the remaining battery power.
-    /// @return 0-100 level
+    /// @return 0-100 level, or -1 on I2C failure or out-of-range register value.
     std::int8_t getBatteryLevel(void);
 
     /// set battery charge enable.
