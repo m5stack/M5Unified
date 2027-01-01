@@ -117,6 +117,14 @@ namespace m5
     return (raw * _cur_lsb);
   }
 
+  bool INA226_Class::readBusVoltage(float* volt)
+  {
+    std::uint8_t buf[2] = {0};
+    if (!_init || volt == nullptr || !readRegister(INA226_BUS_V, buf, 2)) { return false; }
+    *volt = (float)(std::int16_t)(buf[0] << 8 | buf[1]) * 0.00125f;
+    return true;
+  }
+
   bool INA226_Class::readShuntCurrent(float* ampere)
   {
     std::uint8_t buf[2] = {0};

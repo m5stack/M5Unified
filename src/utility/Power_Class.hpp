@@ -405,7 +405,8 @@ namespace m5
     /// @return 0-100 [%], -1 on read error or absent/undetermined battery (on paths that report it),
     ///         or -2 when the board has no battery by design or battery level is unsupported.
     /// @note On PC builds (M5UNIFIED_PC_BUILD), this returns 100 unconditionally.
-    ///       AXP2101 returns the raw PMIC fuel-gauge register and IP5306 returns 25% steps.
+    ///       AXP2101 returns the PMIC fuel-gauge register (0-100, or -1 on I2C failure or
+    ///       out-of-range value) and IP5306 returns 25% steps.
     ///       All other battery-equipped boards estimate the level from the instantaneous cell
     ///       terminal voltage (2S packs are divided by 2) using a piecewise-linear 1S 4.2 V Li-Po
     ///       curve (3300 mV = 0%, 3500 mV = 10%, 3600 mV = 20%, 4100 mV = 100%) without charge or
@@ -413,9 +414,11 @@ namespace m5
     ///       and 100% does not guarantee charge completion (check
     ///       getChargeState() == charge_state_t::full on models where
     ///       canReport(charge_state_t::full) is true).
-    ///       On some paths (such as AXP2101, ADC, AXP192, or INA226), a read failure or absent
-    ///       battery may return 0 instead of -1; do not use getBatteryLevel() to detect battery
-    ///       presence.
+    ///       I2C and ESP-IDF ADC read failures return -1, while the Arduino ADC path
+    ///       (analogReadMilliVolts) cannot distinguish a read failure from 0 mV. An absent
+    ///       battery that reads as 0 mV may still return 0 instead of -1 on paths without
+    ///       battery-presence detection (such as ADC, AXP192, INA226 Tab5/Tab5X, PowerHub,
+    ///       or AW32001/BQ27220); do not use getBatteryLevel() to detect battery presence.
     std::int32_t getBatteryLevel(void);
 
     /// set battery charge enable.
@@ -616,6 +619,12 @@ namespace m5
     /// that the answer is one of the advertised capabilities.
     charge_state_t _getChargeState(void);
     std::int32_t _getBatteryAdcRaw(void);
+    /// Battery ADC reading with error reporting.
+    /// @return false if mv is null, ADC is unavailable on the build target, or ESP-IDF
+    ///         ADC read fails (mv is left untouched). On the Arduino ADC path
+    ///         (M5UNIFIED_BATADC_USE_ARDUINO), analogReadMilliVolts() cannot distinguish
+    ///         a read failure from 0 mV, so this returns true whenever mv is non-null.
+    bool _readBatteryAdcRaw(std::int32_t* mv);
     bool _disableEspTimerWakeup(void);
     /// withTimer: wake by an RTC IRQ is expected (an RTC timer/alarm was armed).
     bool _powerOff(bool withTimer);

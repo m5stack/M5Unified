@@ -102,6 +102,12 @@ namespace m5
     bool getEXTEN(void);
 
     float getBatteryVoltage(void);
+    /// read the battery voltage with I2C error reporting.
+    /// @param volt output parameter, receives the voltage in volts.
+    /// @return false on I2C failure or a null pointer (volt is left untouched).
+    /// @note getBatteryVoltage() folds a failed read into 0V; use this where
+    /// that difference matters.
+    bool readBatteryVoltage(float* volt);
     float getBatteryDischargeCurrent(void);
     float getBatteryChargeCurrent(void);
     float getBatteryPower(void);

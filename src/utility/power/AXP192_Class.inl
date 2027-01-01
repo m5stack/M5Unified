@@ -317,7 +317,16 @@ namespace m5
 
   float AXP192_Class::getBatteryVoltage(void)
   {
-    return readRegister12(0x78) * (1.1f / 1000.0f);
+    float volt = 0.0f;
+    return readBatteryVoltage(&volt) ? volt : 0.0f;
+  }
+
+  bool AXP192_Class::readBatteryVoltage(float* volt)
+  {
+    std::uint8_t buf[2] = {0};
+    if (volt == nullptr || !readRegister(0x78, buf, 2)) { return false; }
+    *volt = (buf[0] << 4 | buf[1]) * (1.1f / 1000.0f);
+    return true;
   }
 
   float AXP192_Class::getBatteryChargeCurrent(void)

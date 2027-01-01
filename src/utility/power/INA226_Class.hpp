@@ -118,6 +118,15 @@ namespace m5
     float getShuntCurrent(void);
     float getPower(void);
 
+    /// read the bus voltage with I2C error reporting.
+    /// @param volt output parameter, receives the voltage in volts.
+    /// @return false if not initialized, volt is null, or I2C read fails (volt is left untouched).
+    /// @note Requires a successful begin() or beginCompatible(); config() alone
+    /// does not mark the device initialized.
+    /// @note getBusVoltage() folds a failed read into 0V; use this where
+    /// that difference matters.
+    bool readBusVoltage(float* volt);
+
     /// read the shunt current with I2C error reporting.
     /// @param ampere output parameter, receives the current in ampere.
     /// @return false on I2C failure.

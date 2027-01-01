@@ -156,8 +156,9 @@ namespace m5
 
   std::int8_t AXP2101_Class::getBatteryLevel(void)
   {
-    std::int8_t res = readRegister8(0xA4);
-    return res;
+    std::uint8_t val = 0;
+    if (!readRegister(0xA4, &val, 1) || val > 100) { return -1; }
+    return static_cast<std::int8_t>(val);
   }
 
   /// @return -1:discharge / 0:standby / 1:charge

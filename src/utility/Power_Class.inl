@@ -2127,12 +2127,12 @@ namespace m5
                 break;
               }
               if (sh0 < 0 || sh1 < 0) {
-                uint8_t level;
-                if (!Axp2101.readRegister(0xA4, &level, 1)) {   // same reading as getBatteryLevel()
+                int8_t level = Axp2101.getBatteryLevel();
+                if (level < 0) {
                   ESP_LOGW("Power", "setExtOutput(true): protection reading failed, refused.");
                   break;
                 }
-                cancel = (8 >= (int8_t)level);
+                cancel = (8 >= level);
               }
             }
           }
@@ -3448,8 +3448,16 @@ namespace m5
 
   std::int32_t Power_Class::_getBatteryAdcRaw(void)
   {
+    std::int32_t mv = 0;
+    return _readBatteryAdcRaw(&mv) ? mv : 0;
+  }
+
+  bool Power_Class::_readBatteryAdcRaw(std::int32_t* mv)
+  {
+    if (mv == nullptr) { return false; }
 #if defined (M5UNIFIED_PC_BUILD)
-    return 0;
+    (void)mv;
+    return false;
 #elif !defined (CONFIG_IDF_TARGET) || defined (CONFIG_IDF_TARGET_ESP32) || defined (CONFIG_IDF_TARGET_ESP32S3)
 
 #if defined (ESP_IDF_VERSION_VAL)
@@ -3465,7 +3473,8 @@ namespace m5
 
     // The default attenuation (11dB) and calibration are owned consistently
     // by the Arduino core; do not fight it with per-pin overrides here.
-    return analogReadMilliVolts(_batAdcPin);
+    *mv = analogReadMilliVolts(_batAdcPin);
+    return true;
 
 #elif __has_include (<esp_adc/adc_oneshot.h>)
 
@@ -3476,7 +3485,7 @@ namespace m5
       init_config.unit_id = _batAdcUnit == 1 ? ADC_UNIT_1 : ADC_UNIT_2;
       if (adc_oneshot_new_unit(&init_config, &adc_handle) != ESP_OK || adc_handle == nullptr) {
         adc_handle = nullptr;
-        return 0;
+        return false;
       }
 
       adc_oneshot_chan_cfg_t config;
@@ -3485,7 +3494,7 @@ namespace m5
       if (adc_oneshot_config_channel(adc_handle, (adc_channel_t)_batAdcCh, &config) != ESP_OK) {
         adc_oneshot_del_unit(adc_handle);
         adc_handle = nullptr;
-        return 0;
+        return false;
       }
     }
     static adc_cali_handle_t adc_cali;
@@ -3507,18 +3516,19 @@ namespace m5
     }
     int raw, volt;
     if (adc_oneshot_read(adc_handle, (adc_channel_t)_batAdcCh, &raw) != ESP_OK) {
-      return 0;
+      return false;
     }
     // Callers treat the return value as millivolts; without a calibration
-    // scheme the raw count cannot be expressed in mV, so report 0 (unreadable)
+    // scheme the raw count cannot be expressed in mV, so report failure
     // instead of a bogus value.
     if (adc_cali == nullptr) {
-      return 0;
+      return false;
     }
     if (adc_cali_raw_to_voltage(adc_cali, raw, &volt) != ESP_OK) {
-      return 0;
+      return false;
     }
-    return volt;
+    *mv = volt;
+    return true;
 
 #else
     static constexpr int BASE_VOLATAGE = 3600;
@@ -3533,19 +3543,23 @@ namespace m5
         adc1_config_channel_atten((adc1_channel_t)_batAdcCh, ADC_RAW_ATTEN);
       }
       adc_chars = (esp_adc_cal_characteristics_t*)calloc(1, sizeof(esp_adc_cal_characteristics_t));
+      if (adc_chars == nullptr) { return false; }
       esp_adc_cal_characterize((adc_unit_t)_batAdcUnit, ADC_RAW_ATTEN, ADC_WIDTH_BIT_12, BASE_VOLATAGE, adc_chars);
     }
     int raw;
     if (_batAdcUnit == 2) {
-      adc2_get_raw((adc2_channel_t)_batAdcCh, adc_bits_width_t::ADC_WIDTH_BIT_12, &raw);
+      if (adc2_get_raw((adc2_channel_t)_batAdcCh, adc_bits_width_t::ADC_WIDTH_BIT_12, &raw) != ESP_OK) { return false; }
     } else {
       raw = adc1_get_raw((adc1_channel_t)_batAdcCh);
+      if (raw < 0) { return false; }
     }
-    return esp_adc_cal_raw_to_voltage(raw, adc_chars);
+    *mv = esp_adc_cal_raw_to_voltage(raw, adc_chars);
+    return true;
 #endif
 
 #else
-    return 0;
+    (void)mv;
+    return false;
 #endif
   }
 
@@ -3902,7 +3916,11 @@ namespace m5
       return Ip5306.getBatteryLevel();
 
     case pmic_t::pmic_axp192:
-      mv = Axp192.getBatteryVoltage() * 1000;
+      {
+        float bat_v = 0.0f;
+        if (!Axp192.readBatteryVoltage(&bat_v)) { return -1; }
+        mv = bat_v * 1000.0f;
+      }
       break;
 
 #endif
@@ -3927,7 +3945,11 @@ namespace m5
 #endif
 
     case pmic_t::pmic_adc:
-      mv = _getBatteryAdcRaw() * _adc_ratio;
+      {
+        std::int32_t raw_mv = 0;
+        if (!_readBatteryAdcRaw(&raw_mv)) { return -1; }
+        mv = raw_mv * _adc_ratio;
+      }
       break;
 
     default:
@@ -3935,8 +3957,12 @@ namespace m5
 #if defined (CONFIG_IDF_TARGET_ESP32P4)
       case board_t::board_M5Tab5:
       case board_t::board_M5Tab5X:
-        // 2S Li-Po ( * 1000 / 2 == * 500)
-        mv = Ina226.getBusVoltage() * 500;
+        {
+          float bus_v = 0.0f;
+          if (!Ina226.readBusVoltage(&bus_v)) { return -1; }
+          // 2S Li-Po ( * 1000 / 2 == * 500)
+          mv = bus_v * 500.0f;
+        }
         break;
 #endif
 
@@ -3950,7 +3976,12 @@ namespace m5
         break;
 
       case board_t::board_M5PowerHub:
-        mv = getBatteryVoltage() / 2;
+        {
+          std::uint8_t buf[2];
+          if (!M5.In_I2C.readRegister(powerhub_i2c_addr, 0x30, buf, sizeof(buf), i2c_freq)) { return -1; }
+          const std::int16_t bat_mv = static_cast<std::int16_t>(static_cast<std::uint16_t>((buf[1] << 8) | buf[0]));
+          mv = bat_mv / 2;
+        }
         break;
 #endif
       default:
