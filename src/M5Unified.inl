@@ -834,33 +834,53 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
     return true;
   }
 
+#if defined (CONFIG_IDF_TARGET_ESP32S3)
+  // Track whether the built-in ES8311 codec callbacks are actually active so
+  // external I2S Speaker/Mic configurations do not skew shared-rail decisions.
+  static std::atomic<bool> chain_captain_spk_codec_active { false };
+  static std::atomic<bool> chain_captain_mic_codec_active { false };
+#endif
+
   bool M5Unified::_speaker_enabled_cb_chain_captain(void* args, bool enabled)
   {
 #if defined (CONFIG_IDF_TARGET_ESP32S3)
     auto self = (M5Unified*)args;
-    static constexpr const uint8_t enabled_bulk_data[] = {
-      2, 0x00, 0x80,  // 0x00 RESET/  CSM POWER ON
-      2, 0x01, 0xB5,  // 0x01 CLOCK_MANAGER/ MCLK=BCLK
-      2, 0x02, 0x18,  // 0x02 CLOCK_MANAGER/ MULT_PRE=3
-      2, 0x0D, 0x01,  // 0x0D SYSTEM/ Power up analog circuitry
-      2, 0x12, 0x00,  // 0x12 SYSTEM/ power-up DAC - NOT default
-      2, 0x13, 0x10,  // 0x13 SYSTEM/ Enable output to HP drive - NOT default
-      2, 0x32, 0xEF,  // 0x32 DAC/ DAC volume (0xBF == ±0 dB )
-      2, 0x37, 0x08,  // 0x37 DAC/ Bypass DAC equalizer - NOT default
-      0
-    };
+    const bool mic_active = chain_captain_mic_codec_active.load(std::memory_order_acquire) && self->Mic.isRunning();
     if (enabled)
     {
-      self->getIOExpander(0).digitalWrite(M5IOE1_Class::gpio5, true); // M5IOE1_G5 audio rail
-      self->delay(10);
-      in_i2c_bulk_write(es8311_i2c_addr0, enabled_bulk_data, 100000, 3);
+      // Keep ADC clocks enabled when the shared ES8311 is already capturing.
+      const uint8_t enabled_bulk_data[] = {
+        2, 0x00, 0x80,  // 0x00 RESET/  CSM POWER ON
+        2, 0x01, (uint8_t)(mic_active ? 0xBF : 0xB5),  // 0x01 CLOCK_MANAGER/ MCLK=BCLK
+        2, 0x02, 0x18,  // 0x02 CLOCK_MANAGER/ MULT_PRE=3
+        2, 0x0D, 0x01,  // 0x0D SYSTEM/ Power up analog circuitry
+        2, 0x12, 0x00,  // 0x12 SYSTEM/ power-up DAC - NOT default
+        2, 0x13, 0x10,  // 0x13 SYSTEM/ Enable output to HP drive - NOT default
+        2, 0x32, 0xEF,  // 0x32 DAC/ DAC volume (0xBF == ±0 dB )
+        2, 0x37, 0x08,  // 0x37 DAC/ Bypass DAC equalizer - NOT default
+        0
+      };
+      if (!self->getIOExpander(0).digitalWrite(M5IOE1_Class::gpio5, true)) { return false; } // M5IOE1_G5 audio rail
+      if (!mic_active) { self->delay(10); }
+      if (!in_i2c_bulk_write(es8311_i2c_addr0, enabled_bulk_data, 100000, 3)) { return false; }
       m5gfx::gpio_hi(GPIO_NUM_21); // AW8737A one-wire enable, default mode
+      chain_captain_spk_codec_active.store(true, std::memory_order_release);
     }
     else
     {
+      chain_captain_spk_codec_active.store(false, std::memory_order_release);
       m5gfx::gpio_lo(GPIO_NUM_21);
       // The microphone shares the codec on this rail.
-      if (!self->Mic.isRunning())
+      if (mic_active)
+      {
+        static constexpr const uint8_t disabled_bulk_data[] = {
+          2, 0x12, 0x02,  // 0x12 SYSTEM/ power-down DAC
+          2, 0x01, 0xBA,  // 0x01 CLOCK_MANAGER/ keep ADC clocks only
+          0
+        };
+        in_i2c_bulk_write(es8311_i2c_addr0, disabled_bulk_data, 100000, 3);
+      }
+      else
       {
         self->getIOExpander(0).digitalWrite(M5IOE1_Class::gpio5, false);
       }
@@ -1421,29 +1441,47 @@ static constexpr const uint8_t _pin_table_mbus[][31] = {
   {
 #if defined (CONFIG_IDF_TARGET_ESP32S3)
     auto self = (M5Unified*)args;
-    static constexpr const uint8_t enabled_bulk_data[] = {
-      2, 0x00, 0x80,  // RESET / CSM power on
-      2, 0x01, 0xBA,  // MCLK from BCLK
-      2, 0x02, 0x18,  // clock multiplier
-      2, 0x0D, 0x01,  // power up analog circuitry
-      2, 0x0E, 0x02,  // enable analog PGA and ADC modulator
-      2, 0x14, 0x10,  // differential microphone input, minimum PGA gain
-      2, 0x17, 0xFF,  // ADC volume
-      2, 0x1C, 0x6A,  // bypass ADC equalizer and cancel DC offset
-      0
-    };
-    static constexpr const uint8_t disabled_bulk_data[] = {
-      2, 0x0D, 0xFC,
-      2, 0x0E, 0x6A,
-      2, 0x00, 0x00,
-      0
-    };
+    const bool spk_active = chain_captain_spk_codec_active.load(std::memory_order_acquire) && self->Speaker.isRunning();
     if (enabled)
     {
-      self->getIOExpander(0).digitalWrite(M5IOE1_Class::gpio5, true); // M5IOE1_G5 audio rail
-      self->delay(5);
+      // Keep DAC clocks enabled when the shared ES8311 is already playing.
+      const uint8_t enabled_bulk_data[] = {
+        2, 0x00, 0x80,  // RESET / CSM power on
+        2, 0x01, (uint8_t)(spk_active ? 0xBF : 0xBA),  // MCLK from BCLK
+        2, 0x02, 0x18,  // clock multiplier
+        2, 0x0D, 0x01,  // power up analog circuitry
+        2, 0x0E, 0x02,  // enable analog PGA and ADC modulator
+        2, 0x14, 0x10,  // differential microphone input, minimum PGA gain
+        2, 0x17, 0xFF,  // ADC volume
+        2, 0x1C, 0x6A,  // bypass ADC equalizer and cancel DC offset
+        0
+      };
+      if (!self->getIOExpander(0).digitalWrite(M5IOE1_Class::gpio5, true)) { return false; } // M5IOE1_G5 audio rail
+      if (!spk_active) { self->delay(5); }
+      if (!in_i2c_bulk_write(es8311_i2c_addr0, enabled_bulk_data, 100000, 3)) { return false; }
+      chain_captain_mic_codec_active.store(true, std::memory_order_release);
     }
-    in_i2c_bulk_write(es8311_i2c_addr0, enabled ? enabled_bulk_data : disabled_bulk_data, 100000, 3);
+    else if (spk_active)
+    {
+      chain_captain_mic_codec_active.store(false, std::memory_order_release);
+      static constexpr const uint8_t disabled_bulk_data[] = {
+        2, 0x0E, 0x6A,  // disable analog PGA and ADC modulator
+        2, 0x01, 0xB5,  // keep DAC clocks only
+        0
+      };
+      in_i2c_bulk_write(es8311_i2c_addr0, disabled_bulk_data, 100000, 3);
+    }
+    else
+    {
+      chain_captain_mic_codec_active.store(false, std::memory_order_release);
+      static constexpr const uint8_t disabled_bulk_data[] = {
+        2, 0x0D, 0xFC,
+        2, 0x0E, 0x6A,
+        2, 0x00, 0x00,
+        0
+      };
+      in_i2c_bulk_write(es8311_i2c_addr0, disabled_bulk_data, 100000, 3);
+    }
 #endif
     return true;
   }
