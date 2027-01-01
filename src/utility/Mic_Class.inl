@@ -210,7 +210,7 @@ namespace m5
         {
           uint8_t index = 0;
           uint8_t offset = 0;
-          auto saradc_tab = (adc_ch == ADC_UNIT_1)
+          auto saradc_tab = (unit == ADC_UNIT_1)
                           ? SYSCON.saradc_sar1_patt_tab
                           : SYSCON.saradc_sar2_patt_tab;
           uint32_t tab = saradc_tab[index];           // Read old register value
